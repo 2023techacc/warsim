@@ -1,4 +1,5 @@
 import { runBots } from './bots';
+import { runRaids } from './raids';
 import { pick, rand, range } from './rng';
 import { modeOf, modeWith } from './modes';
 import { airMax, armyOf, capOf, cleanRules, isArmor, kindOfTpl, prodRate, tplCap, tplOf } from './rules';
@@ -390,6 +391,7 @@ export function step(S: State, M: WorldMap) {
   runBots(S, M);
   shelling(S, M);
   fight(S, M);
+  runRaids(S, M);
   march(S, M);
   recover(S, M);
   if (S.hour % 6 === 0) produce(S, M);

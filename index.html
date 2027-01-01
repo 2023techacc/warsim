@@ -1616,6 +1616,498 @@ function division(S, M, d, me) {
 		go(o.target);
 	}
 }
+// src/tac/types.ts
+/** 제한 시간(초) */
+var TIME = {
+	raid: 150,
+	ambush: 200,
+	control: 240,
+	siege: 230,
+	landing: 220,
+	assault: 200
+};
+var KINDS = {
+	assault: {
+		name: "진지전",
+		desc: "거점 세 곳을 차례로 뚫는 정면 공격",
+		atk: "거점 세 곳을 앞에서부터 차례로 점령하십시오.",
+		def: "시간이 다 될 때까지 거점을 지키십시오."
+	},
+	siege: {
+		name: "공성전",
+		desc: "폭발물로 성벽을 부수고 안으로 돌입",
+		atk: "바깥 진지를 빼앗고, 수류탄과 로켓으로 성문이나 성벽을 부순 뒤 사령부를 점령하십시오.",
+		def: "성벽이 버티는 동안 시간을 끄십시오. 성문이 뚫리면 시가지에서 막아야 합니다."
+	},
+	landing: {
+		name: "상륙전",
+		desc: "숨을 곳 없는 해변을 가로질러 돌격",
+		atk: "바다를 건너 해변의 진지를 빼앗고 내륙으로 진격하십시오.",
+		def: "적을 바다로 밀어내십시오. 해변에 있을 때가 가장 약합니다."
+	},
+	control: {
+		name: "쟁탈전",
+		desc: "세 거점을 동시에 다투는 조우전과 시가전",
+		atk: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다.",
+		def: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다."
+	},
+	ambush: {
+		name: "게릴라 매복",
+		desc: "숲에 숨어 지나가는 보급 차량을 습격",
+		atk: "보급 차량 다섯 대 중 세 대를 파괴하십시오. 로켓과 수류탄이 잘 듣습니다.",
+		def: "보급 차량 세 대를 길 끝까지 무사히 보내십시오."
+	},
+	raid: {
+		name: "야간 습격",
+		desc: "소수 정예로 어둠 속 탄약고를 노림",
+		atk: "어둠을 틈타 적 탄약고를 점령하십시오.",
+		def: "적 습격대로부터 탄약고를 지키십시오."
+	}
+};
+var CLASSES = [
+	"rifle",
+	"mg",
+	"at",
+	"mortar"
+];
+var GUNS = {
+	rifle: {
+		name: "소총병",
+		mag: 8,
+		gap: .36,
+		spread: .02,
+		dmg: 58,
+		reload: 1.9,
+		range: 680,
+		special: "grenade",
+		count: 3,
+		speed: 1
+	},
+	mg: {
+		name: "기관총병",
+		mag: 50,
+		gap: .095,
+		spread: .06,
+		dmg: 27,
+		reload: 3.8,
+		range: 620,
+		special: "grenade",
+		count: 1,
+		speed: .86
+	},
+	at: {
+		name: "대전차병",
+		mag: 20,
+		gap: .13,
+		spread: .055,
+		dmg: 28,
+		reload: 2,
+		range: 460,
+		special: "rocket",
+		count: 3,
+		speed: .95
+	},
+	mortar: {
+		name: "박격포병",
+		mag: 8,
+		gap: .22,
+		spread: .05,
+		dmg: 34,
+		reload: 1.6,
+		range: 400,
+		special: "mortar",
+		count: 6,
+		speed: .9
+	}
+};
+/** 박격포가 닿는 가장 가까운 곳과 먼 곳. 바로 앞에는 못 쏜다. */
+var LOB = [130, 640];
+var IDLE = {
+	mx: 0,
+	my: 0,
+	ax: 0,
+	ay: 0,
+	fire: false,
+	sprint: false,
+	crouch: false,
+	reload: false,
+	special: false,
+	strike: false,
+	shell: false
+};
+// src/sim/bridge.ts
+/** 이 사람이 지금 들어갈 수 있는 전투 */
+function joinable(S, p) {
+	if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
+	return battleOf(S, p.div) ?? null;
+}
+/** 매복에 당한 사단의 보급이 끊기는 시간. 작전 간격(18시간)보다 짧아야 적이 내내 굶지 않는다. */
+var CUT = 12;
+var OPS = {
+	raid: {
+		name: "야간 습격",
+		gain: "이기면 적의 조직력과 참호를 깎습니다."
+	},
+	ambush: {
+		name: "보급대 매복",
+		gain: `이기면 적 사단의 보급이 ${CUT}시간 끊깁니다.`
+	},
+	escort: {
+		name: "보급대 호위",
+		gain: "이기면 우리 사단의 조직력과 병력이 회복됩니다."
+	}
+};
+/** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
+function raidTargets(S, M, p) {
+	const d = S.divs[p.div];
+	if (!d?.alive || S.hour < p.raidAt || battleOf(S, d.id)) return [];
+	return M.provs[d.loc].adj.filter((n) => !M.provs[n].sea.includes(d.loc) && enemiesAt(S, n, p.side).length);
+}
+/** 지형과 준비 상태로 전투 종류가 정해진다. */
+function kindOf(S, M, b) {
+	const p = M.provs[b.prov], dig = Math.max(0, ...b.def.map((i) => S.divs[i].dig));
+	if (b.atk.every((i) => p.sea.includes(S.divs[i].loc))) return "landing";
+	if (p.capital || p.vp && dig > .45) return "siege";
+	if (p.vp || dig < .22) return "control";
+	return "assault";
+}
+/** back은 이 싸움터를 옆에서 포격하고 있는 아군 사단 */
+function sideSetup(S, ds, side, back) {
+	const n = Math.max(1, ds.length);
+	const sum = (f) => ds.reduce((a, d) => a + f(d), 0);
+	const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
+	const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n;
+	return {
+		label: ds.map(divLabel).join(", ") || "수비대",
+		nation: side,
+		short: short(S, side),
+		tickets: Math.round(18 + Math.min(200, men) * .16 + org * .1),
+		skill: Math.min(1, .2 + org / 190 + cmd * .25),
+		tanks: Math.min(2, Math.round(tanks / 20)),
+		strikes: Math.min(1, S.sides[side].air),
+		shells: Math.min(9, Math.round((sum((d) => d.guns) + back.reduce((a, d) => a + d.guns, 0)) / 12 * (ds.every((d) => d.supplied) ? 1 : .5))),
+		ammo: ds.every((d) => d.supplied) ? 1 : .5,
+		bot: botLevel(S, side)
+	};
+}
+/** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
+function shape(t) {
+	const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
+	if (t.kind === "raid") {
+		Object.assign(a, {
+			tickets: 12,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		Object.assign(d, {
+			tickets: 9,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		t.night = true;
+	}
+	if (t.kind === "ambush") {
+		Object.assign(a, {
+			tickets: 10,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		Object.assign(d, {
+			tickets: 16,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		if (t.terrain === "city") t.terrain = "forest";
+		t.trench = 0;
+	}
+	if (t.kind === "landing") {
+		a.tanks = 0;
+		d.tanks = Math.min(1, d.tanks);
+		a.tickets = Math.round(a.tickets * 1.15);
+		t.trench = Math.max(.5, t.trench);
+	}
+	if (t.kind === "siege") {
+		a.tickets = Math.round(a.tickets * 1.15);
+		a.tanks = Math.max(1, a.tanks);
+		d.tanks = Math.min(1, d.tanks);
+	}
+	return t;
+}
+/** 전략 지도의 상태(사기, 참호, 전차, 보급, 지형)를 그대로 전투 조건으로 옮긴다. */
+function battleSetup(S, M, b) {
+	return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, "battle");
+}
+function opSetup(S, M, p, prov, op) {
+	const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
+	return op === "escort" ? make(S, M, S.divs[p.div].loc, "ambush", foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
+}
+/** 봇이 걸어온 습격이나 매복 */
+var raidSetup = (S, M, x) => ({
+	...make(S, M, S.divs[x.to].loc, x.op, [x.by], [x.to], x.op),
+	bot: true
+});
+function make(S, M, prov, kind, atk, def, op) {
+	const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
+	const attacker = A[0].side < D[0].side ? 0 : 1;
+	const back = (side, at) => S.divs.filter((x) => x.alive && x.gun && at.includes(x.gun.to) && !hostile(S, x.side, side) && !A.includes(x) && !D.includes(x));
+	const a = sideSetup(S, A, A[0].side, back(A[0].side, [prov])), d = sideSetup(S, D, D[0].side, back(D[0].side, A.map((x) => x.loc)));
+	return shape({
+		kind,
+		seed: S.seed * 31 + S.hour * 977 + prov | 0,
+		terrain: M.provs[prov].terrain,
+		place: M.provs[prov].name,
+		prov,
+		attacker,
+		sides: attacker ? [d, a] : [a, d],
+		trench: Math.max(0, ...D.map((x) => x.dig)),
+		night: false,
+		atk,
+		def,
+		op
+	});
+}
+/** 전략 없이 바로 한 판 */
+function quickSetup(kind, terrain, attacker, seed, bots = [1, 1]) {
+	const side = (i) => ({
+		label: i ? "카르덴 부대" : "벨로아 부대",
+		nation: i,
+		short: i ? "카르덴" : "벨로아",
+		tickets: 46,
+		skill: .65,
+		tanks: 1,
+		strikes: 1,
+		shells: 3,
+		ammo: 1,
+		bot: bots[i]
+	});
+	return shape({
+		kind,
+		seed,
+		terrain,
+		place: KINDS[kind].name,
+		prov: -1,
+		attacker,
+		sides: [side(0), side(1)],
+		trench: kind === "control" ? 0 : .5,
+		night: false,
+		atk: [],
+		def: [],
+		op: "quick"
+	});
+}
+/** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
+var tankOk = (kind, attacker, side) => kind !== "raid" && kind !== "ambush" && !(kind === "landing" && side === attacker);
+function baseQuick(kind, attacker) {
+	return {
+		time: TIME[kind],
+		sides: quickSetup(kind, "plain", attacker, 1).sides.map((s) => ({
+			tickets: s.tickets,
+			tanks: s.tanks,
+			strikes: s.strikes,
+			shells: s.shells,
+			skill: 1
+		}))
+	};
+}
+function cleanQuick(x, kind, attacker) {
+	const b = baseQuick(kind, attacker), o = x ?? {};
+	const num = (v, lo, hi, or) => typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or;
+	return {
+		time: num(o.time, 90, 600, b.time),
+		sides: b.sides.map((d, i) => {
+			const q = (Array.isArray(o.sides) ? o.sides[i] : null) ?? {};
+			return {
+				tickets: num(q.tickets, 0, 150, d.tickets),
+				tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0,
+				strikes: num(q.strikes, 0, 5, d.strikes),
+				shells: num(q.shells, 0, 9, d.shells),
+				skill: num(q.skill, 0, 2, 1)
+			};
+		})
+	};
+}
+function withQuick(t, q) {
+	if (!q) return t;
+	t.time = q.time;
+	t.sides.forEach((s, i) => {
+		const r = q.sides[i];
+		Object.assign(s, {
+			tickets: r.tickets,
+			tanks: r.tanks,
+			strikes: r.strikes,
+			shells: r.shells,
+			skill: [
+				.4,
+				.65,
+				.9
+			][r.skill]
+		});
+	});
+	return t;
+}
+var tacSideOf = (t, S, nation) => S.team[t.sides[0].nation] === S.team[nation] ? 0 : S.team[t.sides[1].nation] === S.team[nation] ? 1 : -1;
+/** 전투 결과를 전선에 반영한다. 진 쪽은 사기가 크게 꺾이고, 수비 쪽이 무너지면 바로 물러난다. */
+function applyResult(S, M, t, r) {
+	const out = /* @__PURE__ */ new Map(), common = [];
+	const A = t.atk.map((i) => S.divs[i]), D = t.def.map((i) => S.divs[i]);
+	const attackWon = r.winner === t.attacker, W = attackWon ? A : D, L = attackWon ? D : A;
+	const lost = (ds) => r.losses[ds === A ? t.attacker : 1 - t.attacker];
+	const hit = (ds, org) => ds.forEach((d) => {
+		d.org = Math.max(0, d.org - org / Math.sqrt(ds.length));
+		d.men = Math.max(3, d.men - lost(ds) * .16 / ds.length);
+		d.lastFight = S.hour;
+	});
+	const names = (ds) => `${short(S, ds[0].side)} ${ds.map(divLabel).join(", ")}`;
+	if (t.op === "battle") {
+		const wl = r.quit ? 20 : 30;
+		hit(L, wl);
+		hit(W, 7);
+		common.push(`${names(L)}의 조직력이 ${Math.round(wl / Math.sqrt(L.length))} 떨어졌습니다.`);
+		for (const d of L) {
+			if (!d.alive || d.org >= 18) continue;
+			const nm = `${short(S, d.side)} ${josa(divLabel(d), "이")}`;
+			if (L === D) {
+				retreat(S, M, d, {
+					prov: t.prov,
+					atk: t.atk
+				});
+				common.push(d.alive ? `${nm} ${M.provs[t.prov].name}에서 물러났습니다.` : `${nm} 항복했습니다.`);
+			} else {
+				d.moveTo = -1;
+				d.path = [];
+				d.prog = 0;
+				common.push(`${nm} 공격을 포기했습니다.`);
+			}
+		}
+		S.battles = S.battles.filter((x) => x.atk.some((i) => S.divs[i].alive && S.divs[i].moveTo === x.prov) && x.def.some((i) => S.divs[i].alive && S.divs[i].loc === x.prov));
+	} else if (t.op === "raid") {
+		hit(L, 13);
+		hit(W, 3);
+		if (attackWon) for (const d of D) d.dig = Math.max(0, d.dig - .4);
+		common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? " 참호도 무너졌습니다." : ""}`);
+	} else if (attackWon) {
+		for (const d of D) {
+			d.cutUntil = S.hour + CUT;
+			d.men = Math.max(3, d.men - 4);
+		}
+		common.push(`${names(D)}의 보급이 ${CUT}시간 끊깁니다.`);
+	} else if (t.op === "escort") {
+		for (const d of D) {
+			d.org = Math.min(100, d.org + 18);
+			d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8));
+		}
+		common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
+	} else {
+		hit(A, 8);
+		common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`);
+	}
+	const small = t.op !== "battle";
+	for (const h of r.humans) {
+		const p = S.players.find((q) => q.id === h.pid);
+		if (!p) continue;
+		p.kills += h.kills;
+		p.deaths += h.deaths;
+		p.battles++;
+		if (h.won) p.wins++;
+		if (!small) p.battleAt = S.hour + 10;
+		else if (!t.bot) p.raidAt = S.hour + 18;
+		const merit = h.kills * 2 + h.captures * 8 + (h.won ? small ? 14 : 25 : 3) - (h.quit ? 10 : 0);
+		addMerit(S, p, merit);
+		const sign = `${merit >= 0 ? "+" : ""}${merit}`, lines = [...common, `공훈 ${sign}`];
+		if (h.won && small && rand(S) < .35 && S.sides[p.side].air < airMax(S, p.side)) {
+			S.sides[p.side].air++;
+			lines.push("적 포대 위치를 알아내 폭격 기회를 얻었습니다.");
+		}
+		const res = h.won ? "승리" : h.quit ? "이탈" : "패배";
+		log$1(S, {
+			kind: "career",
+			side: p.side,
+			to: p.id,
+			prov: t.prov,
+			text: `${t.place} ${KINDS[t.kind].name} ${res}. 사살 ${h.kills}, 공훈 ${sign}.`
+		});
+		out.set(h.pid, {
+			title: h.won ? "승리" : h.quit ? "전장 이탈" : "패배",
+			lines
+		});
+	}
+	return out;
+}
+/** 전투에서 병사를 이끄는 계급. 장교는 늘 분대를 지휘한다. */
+var battleRank = (S, p) => playerLevel(S, p) === "soldier" ? p.rank : 5;
+/** 같은 사단을 다시 노리기까지, 그리고 한 나라가 다음 작전을 벌이기까지(쉬움, 보통, 어려움) */
+var REST = 48, GAP = [
+	84,
+	46,
+	26
+];
+/** 이 사람의 사단을 노리고 다가오는 적 */
+var incoming = (S, p) => p.div < 0 ? void 0 : S.raids?.find((x) => x.to === p.div);
+var can = (S, M, a, e) => a.alive && e.alive && M.provs[a.loc].adj.includes(e.loc) && !M.provs[e.loc].sea.includes(a.loc) && !battleOf(S, a.id) && !battleOf(S, e.id);
+/** 봇 사단장의 야간 습격과 보급대 매복. 밤에는 습격, 낮에는 매복을 한다. */
+function runRaids(S, M) {
+	if (S.lesson) return;
+	if (S.raids?.length) {
+		const due = S.raids.filter((x) => S.hour >= x.at);
+		S.raids = S.raids.filter((x) => S.hour < x.at && can(S, M, S.divs[x.by], S.divs[x.to]));
+		for (const x of due) if (can(S, M, S.divs[x.by], S.divs[x.to])) settle$1(S, M, x);
+	}
+	const t = clock(S.hour).hour, op = t >= 19 ? "raid" : t >= 6 && t <= 16 ? "ambush" : null;
+	if (!op) return;
+	for (const side of turnOrder(S)) {
+		const sd = S.sides[side], lv = botLevel(S, side);
+		if (S.out[side]) continue;
+		sd.nextRaid ??= S.hour + Math.round(range(S, .4, 1) * GAP[lv]);
+		if (S.hour < sd.nextRaid) continue;
+		const c = S.divs.filter((d) => d.alive && d.side === side && !seatOfDiv(S, d).human && d.supplied && d.org > 50 && d.moveTo < 0 && !battleOf(S, d.id)).flatMap((d) => M.provs[d.loc].adj.flatMap((q) => enemiesAt(S, q, side)).filter((e) => S.hour >= (e.raidRest ?? 0) && can(S, M, d, e) && (op === "raid" || e.supplied)).map((e) => {
+			const plan = S.divs.some((f) => f.alive && f.side === side && f.order?.kind === "attack" && f.order.target === e.loc);
+			return {
+				d,
+				e,
+				s: (lv ? (op === "raid" ? e.dig : e.org / 100) + (plan ? 1 : 0) + d.org / 200 : 0) + (S.players.some((p) => p.div === e.id) ? .8 : 0) + rand(S)
+			};
+		})).sort((a, b) => b.s - a.s)[0];
+		if (!c) continue;
+		sd.nextRaid = S.hour + Math.round(range(S, .7, 1.3) * GAP[lv]);
+		c.e.raidRest = S.hour + REST;
+		const x = {
+			op,
+			by: c.d.id,
+			to: c.e.id,
+			at: S.hour
+		};
+		if (!S.players.some((p) => p.div === c.e.id)) {
+			settle$1(S, M, x);
+			continue;
+		}
+		x.at += 5;
+		(S.raids ??= []).push(x);
+		radio(S, c.e, op === "raid" ? `적 습격대가 다가오고 있습니다. 5시간 안에 들이닥칩니다.` : `적이 보급로에 숨어들었습니다. 5시간 뒤 보급대가 지나갑니다.`);
+	}
+}
+/** 사람이 막으러 나가지 않은 작전은 두 사단의 상태와 지휘관 능력으로 승패를 정한다. */
+function settle$1(S, M, x) {
+	const a = S.divs[x.by], e = S.divs[x.to], sk = (d) => skillOf(S, seatOfDiv(S, d));
+	const won = rand(S) < Math.max(.2, Math.min(.8, .5 + (sk(a) - sk(e)) * .35 + (a.org - e.org) / 300)), t = raidSetup(S, M, x), W = won ? t.attacker : 1 - t.attacker;
+	applyResult(S, M, t, {
+		winner: W,
+		quit: false,
+		losses: W ? [16, 9] : [9, 16],
+		humans: []
+	});
+	const at = M.provs[e.loc].name;
+	if (x.op === "raid") {
+		radio(S, a, won ? `${josa(at, "을")} 밤에 습격해 적 참호를 무너뜨렸습니다.` : `${at} 야간 습격이 막혔습니다.`, e.loc);
+		radio(S, e, won ? "야간 습격을 당해 참호가 무너졌습니다." : "적의 야간 습격을 물리쳤습니다.");
+	} else {
+		radio(S, a, won ? `${at}의 적 보급대를 습격했습니다. 적 보급이 잠시 끊깁니다.` : `${at} 보급대 매복이 들켜 물러났습니다.`, e.loc);
+		if (!won) radio(S, e, "보급대를 노린 적의 매복을 물리쳤습니다.");
+	}
+}
 var START_HOUR = 6;
 /** 저장 파일에 무한대를 쓸 수 없어서 쓰는 값 */
 var NEVER = 1e9;
@@ -2206,6 +2698,7 @@ function step$1(S, M) {
 	runBots(S, M);
 	shelling(S, M);
 	fight(S, M);
+	runRaids(S, M);
 	march(S, M);
 	recover(S, M);
 	if (S.hour % 6 === 0) produce(S, M);
@@ -10252,125 +10745,6 @@ function route(g, ax, ay, bx, by) {
 	}
 	return out;
 }
-// src/tac/types.ts
-/** 제한 시간(초) */
-var TIME = {
-	raid: 150,
-	ambush: 200,
-	control: 240,
-	siege: 230,
-	landing: 220,
-	assault: 200
-};
-var KINDS = {
-	assault: {
-		name: "진지전",
-		desc: "거점 세 곳을 차례로 뚫는 정면 공격",
-		atk: "거점 세 곳을 앞에서부터 차례로 점령하십시오.",
-		def: "시간이 다 될 때까지 거점을 지키십시오."
-	},
-	siege: {
-		name: "공성전",
-		desc: "폭발물로 성벽을 부수고 안으로 돌입",
-		atk: "바깥 진지를 빼앗고, 수류탄과 로켓으로 성문이나 성벽을 부순 뒤 사령부를 점령하십시오.",
-		def: "성벽이 버티는 동안 시간을 끄십시오. 성문이 뚫리면 시가지에서 막아야 합니다."
-	},
-	landing: {
-		name: "상륙전",
-		desc: "숨을 곳 없는 해변을 가로질러 돌격",
-		atk: "바다를 건너 해변의 진지를 빼앗고 내륙으로 진격하십시오.",
-		def: "적을 바다로 밀어내십시오. 해변에 있을 때가 가장 약합니다."
-	},
-	control: {
-		name: "쟁탈전",
-		desc: "세 거점을 동시에 다투는 조우전과 시가전",
-		atk: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다.",
-		def: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다."
-	},
-	ambush: {
-		name: "게릴라 매복",
-		desc: "숲에 숨어 지나가는 보급 차량을 습격",
-		atk: "보급 차량 다섯 대 중 세 대를 파괴하십시오. 로켓과 수류탄이 잘 듣습니다.",
-		def: "보급 차량 세 대를 길 끝까지 무사히 보내십시오."
-	},
-	raid: {
-		name: "야간 습격",
-		desc: "소수 정예로 어둠 속 탄약고를 노림",
-		atk: "어둠을 틈타 적 탄약고를 점령하십시오.",
-		def: "적 습격대로부터 탄약고를 지키십시오."
-	}
-};
-var CLASSES = [
-	"rifle",
-	"mg",
-	"at",
-	"mortar"
-];
-var GUNS = {
-	rifle: {
-		name: "소총병",
-		mag: 8,
-		gap: .36,
-		spread: .02,
-		dmg: 58,
-		reload: 1.9,
-		range: 680,
-		special: "grenade",
-		count: 3,
-		speed: 1
-	},
-	mg: {
-		name: "기관총병",
-		mag: 50,
-		gap: .095,
-		spread: .06,
-		dmg: 27,
-		reload: 3.8,
-		range: 620,
-		special: "grenade",
-		count: 1,
-		speed: .86
-	},
-	at: {
-		name: "대전차병",
-		mag: 20,
-		gap: .13,
-		spread: .055,
-		dmg: 28,
-		reload: 2,
-		range: 460,
-		special: "rocket",
-		count: 3,
-		speed: .95
-	},
-	mortar: {
-		name: "박격포병",
-		mag: 8,
-		gap: .22,
-		spread: .05,
-		dmg: 34,
-		reload: 1.6,
-		range: 400,
-		special: "mortar",
-		count: 6,
-		speed: .9
-	}
-};
-/** 박격포가 닿는 가장 가까운 곳과 먼 곳. 바로 앞에는 못 쏜다. */
-var LOB = [130, 640];
-var IDLE = {
-	mx: 0,
-	my: 0,
-	ax: 0,
-	ay: 0,
-	fire: false,
-	sprint: false,
-	crouch: false,
-	reload: false,
-	special: false,
-	strike: false,
-	shell: false
-};
 // src/tac/sim.ts
 var SPEED = 92, UNIT_R = 9;
 /** 박격포로 겨눈 자리. 너무 가깝거나 멀면 닿는 곳으로 옮긴다. */
@@ -12246,305 +12620,6 @@ function openBattle(root, ses, b, s, close) {
 		battle: b
 	};
 }
-// src/sim/bridge.ts
-/** 이 사람이 지금 들어갈 수 있는 전투 */
-function joinable(S, p) {
-	if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
-	return battleOf(S, p.div) ?? null;
-}
-/** 매복에 당한 사단의 보급이 끊기는 시간. 작전 간격(18시간)보다 짧아야 적이 내내 굶지 않는다. */
-var CUT = 12;
-var OPS = {
-	raid: {
-		name: "야간 습격",
-		gain: "이기면 적의 조직력과 참호를 깎습니다."
-	},
-	ambush: {
-		name: "보급대 매복",
-		gain: `이기면 적 사단의 보급이 ${CUT}시간 끊깁니다.`
-	},
-	escort: {
-		name: "보급대 호위",
-		gain: "이기면 우리 사단의 조직력과 병력이 회복됩니다."
-	}
-};
-/** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
-function raidTargets(S, M, p) {
-	const d = S.divs[p.div];
-	if (!d?.alive || S.hour < p.raidAt || battleOf(S, d.id)) return [];
-	return M.provs[d.loc].adj.filter((n) => !M.provs[n].sea.includes(d.loc) && enemiesAt(S, n, p.side).length);
-}
-/** 지형과 준비 상태로 전투 종류가 정해진다. */
-function kindOf(S, M, b) {
-	const p = M.provs[b.prov], dig = Math.max(0, ...b.def.map((i) => S.divs[i].dig));
-	if (b.atk.every((i) => p.sea.includes(S.divs[i].loc))) return "landing";
-	if (p.capital || p.vp && dig > .45) return "siege";
-	if (p.vp || dig < .22) return "control";
-	return "assault";
-}
-/** back은 이 싸움터를 옆에서 포격하고 있는 아군 사단 */
-function sideSetup(S, ds, side, back) {
-	const n = Math.max(1, ds.length);
-	const sum = (f) => ds.reduce((a, d) => a + f(d), 0);
-	const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
-	const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n;
-	return {
-		label: ds.map(divLabel).join(", ") || "수비대",
-		nation: side,
-		short: short(S, side),
-		tickets: Math.round(18 + Math.min(200, men) * .16 + org * .1),
-		skill: Math.min(1, .2 + org / 190 + cmd * .25),
-		tanks: Math.min(2, Math.round(tanks / 20)),
-		strikes: Math.min(1, S.sides[side].air),
-		shells: Math.min(9, Math.round((sum((d) => d.guns) + back.reduce((a, d) => a + d.guns, 0)) / 12 * (ds.every((d) => d.supplied) ? 1 : .5))),
-		ammo: ds.every((d) => d.supplied) ? 1 : .5,
-		bot: botLevel(S, side)
-	};
-}
-/** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
-function shape(t) {
-	const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
-	if (t.kind === "raid") {
-		Object.assign(a, {
-			tickets: 12,
-			tanks: 0,
-			strikes: 0,
-			shells: 0
-		});
-		Object.assign(d, {
-			tickets: 9,
-			tanks: 0,
-			strikes: 0,
-			shells: 0
-		});
-		t.night = true;
-	}
-	if (t.kind === "ambush") {
-		Object.assign(a, {
-			tickets: 10,
-			tanks: 0,
-			strikes: 0,
-			shells: 0
-		});
-		Object.assign(d, {
-			tickets: 16,
-			tanks: 0,
-			strikes: 0,
-			shells: 0
-		});
-		if (t.terrain === "city") t.terrain = "forest";
-		t.trench = 0;
-	}
-	if (t.kind === "landing") {
-		a.tanks = 0;
-		d.tanks = Math.min(1, d.tanks);
-		a.tickets = Math.round(a.tickets * 1.15);
-		t.trench = Math.max(.5, t.trench);
-	}
-	if (t.kind === "siege") {
-		a.tickets = Math.round(a.tickets * 1.15);
-		a.tanks = Math.max(1, a.tanks);
-		d.tanks = Math.min(1, d.tanks);
-	}
-	return t;
-}
-/** 전략 지도의 상태(사기, 참호, 전차, 보급, 지형)를 그대로 전투 조건으로 옮긴다. */
-function battleSetup(S, M, b) {
-	return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, "battle");
-}
-function opSetup(S, M, p, prov, op) {
-	const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
-	return op === "escort" ? make(S, M, S.divs[p.div].loc, "ambush", foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
-}
-function make(S, M, prov, kind, atk, def, op) {
-	const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
-	const attacker = A[0].side < D[0].side ? 0 : 1;
-	const back = (side, at) => S.divs.filter((x) => x.alive && x.gun && at.includes(x.gun.to) && !hostile(S, x.side, side) && !A.includes(x) && !D.includes(x));
-	const a = sideSetup(S, A, A[0].side, back(A[0].side, [prov])), d = sideSetup(S, D, D[0].side, back(D[0].side, A.map((x) => x.loc)));
-	return shape({
-		kind,
-		seed: S.seed * 31 + S.hour * 977 + prov | 0,
-		terrain: M.provs[prov].terrain,
-		place: M.provs[prov].name,
-		prov,
-		attacker,
-		sides: attacker ? [d, a] : [a, d],
-		trench: Math.max(0, ...D.map((x) => x.dig)),
-		night: false,
-		atk,
-		def,
-		op
-	});
-}
-/** 전략 없이 바로 한 판 */
-function quickSetup(kind, terrain, attacker, seed, bots = [1, 1]) {
-	const side = (i) => ({
-		label: i ? "카르덴 부대" : "벨로아 부대",
-		nation: i,
-		short: i ? "카르덴" : "벨로아",
-		tickets: 46,
-		skill: .65,
-		tanks: 1,
-		strikes: 1,
-		shells: 3,
-		ammo: 1,
-		bot: bots[i]
-	});
-	return shape({
-		kind,
-		seed,
-		terrain,
-		place: KINDS[kind].name,
-		prov: -1,
-		attacker,
-		sides: [side(0), side(1)],
-		trench: kind === "control" ? 0 : .5,
-		night: false,
-		atk: [],
-		def: [],
-		op: "quick"
-	});
-}
-/** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
-var tankOk = (kind, attacker, side) => kind !== "raid" && kind !== "ambush" && !(kind === "landing" && side === attacker);
-function baseQuick(kind, attacker) {
-	return {
-		time: TIME[kind],
-		sides: quickSetup(kind, "plain", attacker, 1).sides.map((s) => ({
-			tickets: s.tickets,
-			tanks: s.tanks,
-			strikes: s.strikes,
-			shells: s.shells,
-			skill: 1
-		}))
-	};
-}
-function cleanQuick(x, kind, attacker) {
-	const b = baseQuick(kind, attacker), o = x ?? {};
-	const num = (v, lo, hi, or) => typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or;
-	return {
-		time: num(o.time, 90, 600, b.time),
-		sides: b.sides.map((d, i) => {
-			const q = (Array.isArray(o.sides) ? o.sides[i] : null) ?? {};
-			return {
-				tickets: num(q.tickets, 0, 150, d.tickets),
-				tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0,
-				strikes: num(q.strikes, 0, 5, d.strikes),
-				shells: num(q.shells, 0, 9, d.shells),
-				skill: num(q.skill, 0, 2, 1)
-			};
-		})
-	};
-}
-function withQuick(t, q) {
-	if (!q) return t;
-	t.time = q.time;
-	t.sides.forEach((s, i) => {
-		const r = q.sides[i];
-		Object.assign(s, {
-			tickets: r.tickets,
-			tanks: r.tanks,
-			strikes: r.strikes,
-			shells: r.shells,
-			skill: [
-				.4,
-				.65,
-				.9
-			][r.skill]
-		});
-	});
-	return t;
-}
-var tacSideOf = (t, S, nation) => S.team[t.sides[0].nation] === S.team[nation] ? 0 : S.team[t.sides[1].nation] === S.team[nation] ? 1 : -1;
-/** 전투 결과를 전선에 반영한다. 진 쪽은 사기가 크게 꺾이고, 수비 쪽이 무너지면 바로 물러난다. */
-function applyResult(S, M, t, r) {
-	const out = /* @__PURE__ */ new Map(), common = [];
-	const A = t.atk.map((i) => S.divs[i]), D = t.def.map((i) => S.divs[i]);
-	const attackWon = r.winner === t.attacker, W = attackWon ? A : D, L = attackWon ? D : A;
-	const lost = (ds) => r.losses[ds === A ? t.attacker : 1 - t.attacker];
-	const hit = (ds, org) => ds.forEach((d) => {
-		d.org = Math.max(0, d.org - org / Math.sqrt(ds.length));
-		d.men = Math.max(3, d.men - lost(ds) * .16 / ds.length);
-		d.lastFight = S.hour;
-	});
-	const names = (ds) => `${short(S, ds[0].side)} ${ds.map(divLabel).join(", ")}`;
-	if (t.op === "battle") {
-		const wl = r.quit ? 20 : 30;
-		hit(L, wl);
-		hit(W, 7);
-		common.push(`${names(L)}의 조직력이 ${Math.round(wl / Math.sqrt(L.length))} 떨어졌습니다.`);
-		for (const d of L) {
-			if (!d.alive || d.org >= 18) continue;
-			const nm = `${short(S, d.side)} ${josa(divLabel(d), "이")}`;
-			if (L === D) {
-				retreat(S, M, d, {
-					prov: t.prov,
-					atk: t.atk
-				});
-				common.push(d.alive ? `${nm} ${M.provs[t.prov].name}에서 물러났습니다.` : `${nm} 항복했습니다.`);
-			} else {
-				d.moveTo = -1;
-				d.path = [];
-				d.prog = 0;
-				common.push(`${nm} 공격을 포기했습니다.`);
-			}
-		}
-		S.battles = S.battles.filter((x) => x.atk.some((i) => S.divs[i].alive && S.divs[i].moveTo === x.prov) && x.def.some((i) => S.divs[i].alive && S.divs[i].loc === x.prov));
-	} else if (t.op === "raid") {
-		hit(L, 13);
-		hit(W, 3);
-		if (attackWon) for (const d of D) d.dig = Math.max(0, d.dig - .4);
-		common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? " 참호도 무너졌습니다." : ""}`);
-	} else if (attackWon) {
-		for (const d of D) {
-			d.cutUntil = S.hour + CUT;
-			d.men = Math.max(3, d.men - 4);
-		}
-		common.push(`${names(D)}의 보급이 ${CUT}시간 끊깁니다.`);
-	} else if (t.op === "escort") {
-		for (const d of D) {
-			d.org = Math.min(100, d.org + 18);
-			d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8));
-		}
-		common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
-	} else {
-		hit(A, 8);
-		common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`);
-	}
-	const small = t.op !== "battle";
-	for (const h of r.humans) {
-		const p = S.players.find((q) => q.id === h.pid);
-		if (!p) continue;
-		p.kills += h.kills;
-		p.deaths += h.deaths;
-		p.battles++;
-		if (h.won) p.wins++;
-		if (small) p.raidAt = S.hour + 18;
-		else p.battleAt = S.hour + 10;
-		const merit = h.kills * 2 + h.captures * 8 + (h.won ? small ? 14 : 25 : 3) - (h.quit ? 10 : 0);
-		addMerit(S, p, merit);
-		const sign = `${merit >= 0 ? "+" : ""}${merit}`, lines = [...common, `공훈 ${sign}`];
-		if (h.won && small && rand(S) < .35 && S.sides[p.side].air < airMax(S, p.side)) {
-			S.sides[p.side].air++;
-			lines.push("적 포대 위치를 알아내 폭격 기회를 얻었습니다.");
-		}
-		const res = h.won ? "승리" : h.quit ? "이탈" : "패배";
-		log$1(S, {
-			kind: "career",
-			side: p.side,
-			to: p.id,
-			prov: t.prov,
-			text: `${t.place} ${KINDS[t.kind].name} ${res}. 사살 ${h.kills}, 공훈 ${sign}.`
-		});
-		out.set(h.pid, {
-			title: h.won ? "승리" : h.quit ? "전장 이탈" : "패배",
-			lines
-		});
-	}
-	return out;
-}
-/** 전투에서 병사를 이끄는 계급. 장교는 늘 분대를 지휘한다. */
-var battleRank = (S, p) => playerLevel(S, p) === "soldier" ? p.rank : 5;
 // src/ui/worldEdit.ts
 /** 나라 구성 단추 하나를 누른 결과. 글이면 안 되는 까닭이다. */
 function editWorld(c, M, v) {
@@ -14004,6 +14079,14 @@ var Session = class {
 				].includes(a.op) || !raidTargets(S, M, p).includes(a.prov)) return no("지금은 그 작전을 할 수 없습니다.");
 				this.begin(opSetup(S, M, p, a.prov, a.op));
 				return this.enter(id);
+			case "defend": {
+				if (this.b) return no("지금은 다른 전투가 진행 중입니다.");
+				const x = incoming(S, p);
+				if (!x) return no("지금은 막을 습격이 없습니다.");
+				S.raids = S.raids.filter((q) => q !== x);
+				this.begin(raidSetup(S, M, x));
+				return this.enter(id);
+			}
 			default: return p.seat < 0 ? no("병사는 명령을 내릴 수 없습니다.") : apply(S, M, p.seat, a);
 		}
 	}
@@ -14197,6 +14280,7 @@ var Session = class {
 			p.offer,
 			p.seat
 		]);
+		const old = new Set(S.raids);
 		step$1(S, this.M);
 		if (S.winner !== null) {
 			this.speed = 0;
@@ -14207,20 +14291,26 @@ var Session = class {
 			this.hunt = false;
 		}
 		for (const p of S.players) {
+			const x = incoming(S, p);
+			if (x && !old.has(x)) this.alert(p.id);
 			const b = joinable(S, p), key = b ? b.prov * 1e4 + b.since : -1;
 			if (playerLevel(S, p) !== "soldier" || !b || this.asked.get(p.id) === key) continue;
 			this.asked.set(p.id, key);
-			const m = `${this.M.provs[b.prov].name}에서 전투가 시작됐습니다.`;
-			if (this.multi) this.speed = Math.min(this.speed, 1);
-			else this.speed = 0;
-			this.hunt = false;
-			if (p.id === this.me) this.ui.toast(m);
-			else this.links.get(p.id)?.send({
-				k: "toast",
-				m
-			});
+			this.alert(p.id, `${this.M.provs[b.prov].name}에서 전투가 시작됐습니다.`);
 		}
 		this.ui.dirty();
+	}
+	/** 나설 일이 생겼다고 알린다. 혼자면 시간을 멈추고, 여럿이면 놓치지 않게 천천히 흐른다. */
+	alert(id, m = "") {
+		if (this.multi) this.speed = Math.min(this.speed, 1);
+		else this.speed = 0;
+		this.hunt = false;
+		if (!m) return;
+		if (id === this.me) this.ui.toast(m);
+		else this.links.get(id)?.send({
+			k: "toast",
+			m
+		});
 	}
 	setSpeed(n) {
 		if (this.boss) {
@@ -15422,7 +15512,7 @@ function warScreen(ses, exit, intro) {
 			const who = (ally) => S.names.filter((_, i) => i !== p.side && hostile(S, i, p.side) !== ally).map((x) => x.short).join(", ");
 			const desc = m.id === "custom" ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ""}` : m.desc;
 			const t = {
-				soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? "" : "기다리기 지루하면 빨리감기를 쓰거나 "}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다.`,
+				soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? "" : "기다리기 지루하면 빨리감기를 쓰거나 "}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다. 적이 우리 사단을 습격하러 오면 알려 드리니 막으러 나가십시오.`,
 				D: "지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 포가 10문 넘으면 이웃한 적을 포격해 참호를 먼저 부술 수 있습니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.",
 				C: "카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.",
 				S: "지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다."
@@ -15499,7 +15589,8 @@ function warScreen(ses, exit, intro) {
 		app.querySelector(".top").classList.toggle("many", S.names.length > 2);
 		put(".score", S.names.map((n, i) => i).sort((a, b) => Number(S.team[b] === mine) - Number(S.team[a] === mine) || a - b).map((i) => `<span class="n${i} ${S.team[i] === mine ? "ally" : "foe"}${S.out[i] ? " out" : ""}">${S.names[i].short} <b>${vpOf(S, M, i)}</b></span>`).join(""));
 		const scout = p && !ses.live ? intel(S, p.side) : null;
-		put(".live", scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(", "))} 참전. ` : ""}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? "<br><button data-k=\"join\">함께 싸우기</button>" : ""}` : "");
+		const raid = p && !ses.live && S.winner === null ? incoming(S, p) : null;
+		put(".live", raid ? `<b>${raid.op === "raid" ? "적 야간 습격" : "적 매복"}, ${Math.max(1, raid.at - S.hour)}시간 남음</b><br>${raid.op === "raid" ? `습격대가 ${josa(divLabel(S.divs[raid.to]), "을")} 노립니다. 막지 못하면 참호가 무너지고 조직력이 깎입니다.` : `${divLabel(S.divs[raid.to])}의 보급대를 노립니다. 막지 못하면 보급이 끊깁니다.`} 나서지 않으면 부대가 알아서 맞섭니다.<br><button data-k="defend">막으러 가기</button>` : scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(", "))} 참전. ` : ""}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? "<br><button data-k=\"join\">함께 싸우기</button>" : ""}` : "");
 		if (!typing()) put(".panel", tab === "cmd" ? panel(S) : logs(S));
 		app.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
 		put(".act", actBar(S));
@@ -15620,6 +15711,9 @@ function warScreen(ses, exit, intro) {
 				break;
 			case "fight":
 				act({ t: "fight" });
+				break;
+			case "defend":
+				act({ t: "defend" });
 				break;
 			case "promote":
 				act({ t: "promote" });

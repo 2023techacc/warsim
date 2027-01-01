@@ -1,6 +1,7 @@
 import { PROMOTE_AT, RANKS, RANK_AT, battleOf, cantShell, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
 import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
 import { LEVELS, modeOf } from '../sim/modes';
+import { incoming } from '../sim/raids';
 import { OPS_NAME } from '../sim/ops';
 import { airMax, capOf, tplOf } from '../sim/rules';
 import { TERRAIN_NAME, esc, josa } from '../sim/text';
@@ -186,7 +187,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       const who = (ally: boolean) => S.names.filter((_, i) => i !== p.side && hostile(S, i, p.side) !== ally).map((x) => x.short).join(', ');
       const desc = m.id === 'custom' ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ''}` : m.desc;
       const t: Record<Role, string> = {
-        soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? '' : '기다리기 지루하면 빨리감기를 쓰거나 '}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다.`,
+        soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? '' : '기다리기 지루하면 빨리감기를 쓰거나 '}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다. 적이 우리 사단을 습격하러 오면 알려 드리니 막으러 나가십시오.`,
         D: '지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 포가 10문 넘으면 이웃한 적을 포격해 참호를 먼저 부술 수 있습니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.',
         C: '카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.',
         S: '지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다.',
@@ -238,7 +239,8 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     app.querySelector('.top')!.classList.toggle('many', S.names.length > 2);
     put('.score', S.names.map((n, i) => i).sort((a, b) => Number(S.team[b] === mine) - Number(S.team[a] === mine) || a - b).map((i) => `<span class="n${i} ${S.team[i] === mine ? 'ally' : 'foe'}${S.out[i] ? ' out' : ''}">${S.names[i].short} <b>${vpOf(S, M, i)}</b></span>`).join(''));
     const scout = p && !ses.live ? intel(S, p.side) : null;
-    put('.live', scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(', '))} 참전. ` : ''}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? '<br><button data-k="join">함께 싸우기</button>' : ''}` : '');
+    const raid = p && !ses.live && S.winner === null ? incoming(S, p) : null;
+    put('.live', raid ? `<b>${raid.op === 'raid' ? '적 야간 습격' : '적 매복'}, ${Math.max(1, raid.at - S.hour)}시간 남음</b><br>${raid.op === 'raid' ? `습격대가 ${josa(divLabel(S.divs[raid.to]), '을')} 노립니다. 막지 못하면 참호가 무너지고 조직력이 깎입니다.` : `${divLabel(S.divs[raid.to])}의 보급대를 노립니다. 막지 못하면 보급이 끊깁니다.`} 나서지 않으면 부대가 알아서 맞섭니다.<br><button data-k="defend">막으러 가기</button>` : scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(', '))} 참전. ` : ''}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? '<br><button data-k="join">함께 싸우기</button>' : ''}` : '');
     if (!typing()) put('.panel', tab === 'cmd' ? panel(S) : logs(S));
     app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
     put('.act', actBar(S));
@@ -284,6 +286,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       case 'hunt': ses.setHunt(); break;
       case 'join': act({ t: 'join' }); break;
       case 'fight': act({ t: 'fight' }); break;
+      case 'defend': act({ t: 'defend' }); break;
       case 'promote': act({ t: 'promote' }); break;
       case 'stay': act({ t: 'stay' }); break;
       case 'obey': { const o = S.divs[p!.div].order; if (o) cmd({ t: 'move', div: p!.div, target: o.target }); break; }

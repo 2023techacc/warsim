@@ -40,14 +40,17 @@ export interface Div {
   moveTo: number; prog: number; path: number[];
   order: DivOrder | null; excuse: string; pressedUntil: number;
   alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number; /** 마지막으로 밀려난 시각 */ fled?: number;
-  /** 포격 중인 이웃 지역. man이면 사람이 정한 표적이라 봇이 바꾸지 않는다. */ gun?: { to: number; man: boolean } | null; /** 다음에 쏠 수 있는 시각 */ gunAt?: number; /** 포격당했다는 보고를 다시 할 시각 */ hitAt?: number;
+  /** 포격 중인 이웃 지역. man이면 사람이 정한 표적이라 봇이 바꾸지 않는다. */ gun?: { to: number; man: boolean } | null; /** 다음에 쏠 수 있는 시각 */ gunAt?: number; /** 포격당했다는 보고를 다시 할 시각 */ hitAt?: number; /** 이때까지는 봇이 습격하지 않는다. */ raidRest?: number;
 }
+/** 봇 사단이 벌이는 습격이나 매복. 사람이 막으러 나갈 수 있게 at까지 기다린다. */
+export interface Raid { op: 'raid' | 'ambush'; by: number; to: number; at: number }
 export interface Objective { target: number; stance: 'attack' | 'defend' }
 /** 어려움 봇의 작전 */
 export type OpKind = 'break' | 'pincer' | 'feint' | 'landing' | 'capital' | 'counter';
 export interface Wing { divs: number[]; /** 차례로 차지할 지역 */ path: number[]; /** 미끼 */ bait?: boolean }
 export interface WarPlan { k: OpKind; aim: number; /** 양동의 거짓 목표 */ fake: number; /** 가둘 적이 있는 지역 */ bag: number[]; wings: Wing[]; /** 공격 개시 시각 */ go: number; until: number; on: boolean }
 export interface SideState {
+  /** 봇이 다음 습격이나 매복을 벌일 시각 */ nextRaid?: number;
   op?: WarPlan | null; lastOp?: OpKind; /** 지금까지 쓴 작전 */ ops?: OpKind[];
   prod: [number, number, number]; stock: [number, number, number];
   prio: CorpsNo | null; air: number; airAt: number;
@@ -84,7 +87,7 @@ export interface State {
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
   owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];
-  battles: Battle[]; /** 방금 쏜 포격. 화면에 그리는 데만 쓴다. */ shells?: { from: number; to: number; side: Side; h: number }[]; log: LogItem[]; logId: number;
+  battles: Battle[]; /** 다가오는 습격과 매복 */ raids?: Raid[]; /** 방금 쏜 포격. 화면에 그리는 데만 쓴다. */ shells?: { from: number; to: number; side: Side; h: number }[]; log: LogItem[]; logId: number;
   players: Player[]; /** 이긴 편(team). 무승부는 -1 */ winner: number | null; endReason: string;
 }
 export type Cmd =

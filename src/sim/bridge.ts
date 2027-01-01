@@ -2,7 +2,7 @@ import { addMerit, battleOf, botLevel, divLabel, enemiesAt, hostile, log, player
 import { rand } from './rng';
 import { airMax, capOf } from './rules';
 import { josa } from './text';
-import type { Battle, BotLevel, Div, Player, Side, State, Terrain, WorldMap } from './types';
+import type { Battle, BotLevel, Div, Player, Raid, Side, State, Terrain, WorldMap } from './types';
 import { KINDS, TIME, type TacKind, type TacResult, type TacSetup, type TacSideSetup, type TSide } from '../tac/types';
 
 /** 이 사람이 지금 들어갈 수 있는 전투 */
@@ -68,6 +68,8 @@ export function opSetup(S: State, M: WorldMap, p: Player, prov: number, op: Op):
   const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
   return op === 'escort' ? make(S, M, S.divs[p.div].loc, 'ambush', foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
 }
+/** 봇이 걸어온 습격이나 매복 */
+export const raidSetup = (S: State, M: WorldMap, x: Raid): TacSetup => ({ ...make(S, M, S.divs[x.to].loc, x.op, [x.by], [x.to], x.op), bot: true });
 function make(S: State, M: WorldMap, prov: number, kind: TacKind, atk: number[], def: number[], op: TacSetup['op']): TacSetup {
   const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
   // 나라 번호가 작은 쪽이 늘 서쪽이라 색과 방향이 헷갈리지 않는다.
@@ -148,7 +150,8 @@ export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): M
     if (!p) continue;
     p.kills += h.kills; p.deaths += h.deaths; p.battles++;
     if (h.won) p.wins++;
-    if (small) p.raidAt = S.hour + 18; else p.battleAt = S.hour + 10;
+    // 막으러 나간 것은 자원 작전을 쓴 것으로 치지 않는다.
+    if (!small) p.battleAt = S.hour + 10; else if (!t.bot) p.raidAt = S.hour + 18;
     const merit = h.kills * 2 + h.captures * 8 + (h.won ? (small ? 14 : 25) : 3) - (h.quit ? 10 : 0);
     addMerit(S, p, merit);
     const sign = `${merit >= 0 ? '+' : ''}${merit}`, lines = [...common, `공훈 ${sign}`];

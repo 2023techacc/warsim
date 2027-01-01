@@ -1,6 +1,7 @@
 import { apply, battleOf, leaveSeat, log, newPlayer, newState, playerLevel, playerOf, step, takeSeat, type Result } from '../sim/engine';
-import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
+import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
 import { makeMap } from '../sim/map';
+import { incoming } from '../sim/raids';
 import { modeWith } from '../sim/modes';
 import { cleanRules, divCount } from '../sim/rules';
 import { blankWorld } from '../sim/world';
@@ -19,7 +20,7 @@ export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
-  | { t: 'fight' } | { t: 'op'; op: Op; prov: number } | { t: 'join' } | { t: 'quit' }
+  | { t: 'fight' } | { t: 'op'; op: Op; prov: number } | { t: 'defend' } | { t: 'join' } | { t: 'quit' }
   | { t: 'cls'; cls: Cls } | { t: 'squad'; order: SquadOrder } | { t: 'chat'; text: string };
 /** 전투가 벌어지는 동안 밖에 있는 사람에게 보여 줄 요약 */
 export interface Live { place: string; kind: TacKind; prov: number; nations: [number, number]; names: string[] }
@@ -313,6 +314,13 @@ export class Session {
         if (!['raid', 'ambush', 'escort'].includes(a.op) || !raidTargets(S, M, p).includes(a.prov)) return no('지금은 그 작전을 할 수 없습니다.');
         this.begin(opSetup(S, M, p, a.prov, a.op)); return this.enter(id);
       }
+      case 'defend': {
+        if (this.b) return no('지금은 다른 전투가 진행 중입니다.');
+        const x = incoming(S, p);
+        if (!x) return no('지금은 막을 습격이 없습니다.');
+        S.raids = S.raids!.filter((q) => q !== x);
+        this.begin(raidSetup(S, M, x)); return this.enter(id);
+      }
       default: return p.seat < 0 ? no('병사는 명령을 내릴 수 없습니다.') : apply(S, M, p.seat, a);
     }
   }
@@ -396,20 +404,26 @@ export class Session {
   }
   private tick() {
     const S = this.S!, before = S.players.map((p) => [p, p.offer, p.seat] as const);
+    const old = new Set(S.raids);
     step(S, this.M!);
     if (S.winner !== null) { this.speed = 0; this.hunt = false; }
     for (const [p, offer, seat] of before) if (!this.multi && ((p.offer && !offer) || p.seat !== seat)) { this.speed = 0; this.hunt = false; }
     for (const p of S.players) {
+      const x = incoming(S, p);
+      if (x && !old.has(x)) this.alert(p.id); // 내용은 지도 위 안내판에 나온다.
       const b = joinable(S, p), key = b ? b.prov * 10000 + b.since : -1;
       if (playerLevel(S, p) !== 'soldier' || !b || this.asked.get(p.id) === key) continue;
       this.asked.set(p.id, key);
-      const m = `${this.M!.provs[b.prov].name}에서 전투가 시작됐습니다.`;
-      // 혼자면 멈추고, 여럿이면 놓치지 않게 천천히 흐른다.
-      if (this.multi) this.speed = Math.min(this.speed, 1); else this.speed = 0;
-      this.hunt = false;
-      if (p.id === this.me) this.ui.toast(m); else this.links.get(p.id)?.send({ k: 'toast', m });
+      this.alert(p.id, `${this.M!.provs[b.prov].name}에서 전투가 시작됐습니다.`);
     }
     this.ui.dirty();
+  }
+  /** 나설 일이 생겼다고 알린다. 혼자면 시간을 멈추고, 여럿이면 놓치지 않게 천천히 흐른다. */
+  private alert(id: string, m = '') {
+    if (this.multi) this.speed = Math.min(this.speed, 1); else this.speed = 0;
+    this.hunt = false;
+    if (!m) return;
+    if (id === this.me) this.ui.toast(m); else this.links.get(id)?.send({ k: 'toast', m });
   }
   setSpeed(n: number) { if (this.boss) { this.speed = n; this.hunt = false; this.poke(); this.ui.dirty(); } }
   setHunt() { if (!this.multi) { this.hunt = !this.hunt; this.speed = 0; this.ui.dirty(); } }
