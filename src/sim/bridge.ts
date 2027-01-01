@@ -1,4 +1,4 @@
-import { addMerit, battleOf, botLevel, divLabel, enemiesAt, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
+import { addMerit, battleOf, botLevel, divLabel, enemiesAt, hostile, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
 import { rand } from './rng';
 import { airMax, capOf } from './rules';
 import { josa } from './text';
@@ -32,7 +32,8 @@ export function kindOf(S: State, M: WorldMap, b: Battle): TacKind {
   return 'assault';
 }
 
-function sideSetup(S: State, ds: Div[], side: Side): TacSideSetup {
+/** back은 이 싸움터를 옆에서 포격하고 있는 아군 사단 */
+function sideSetup(S: State, ds: Div[], side: Side, back: Div[]): TacSideSetup {
   const n = Math.max(1, ds.length);
   const sum = (f: (d: Div) => number) => ds.reduce((a, d) => a + f(d), 0);
   const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
@@ -43,14 +44,15 @@ function sideSetup(S: State, ds: Div[], side: Side): TacSideSetup {
     skill: Math.min(1, 0.2 + org / 190 + cmd * 0.25),
     tanks: Math.min(2, Math.round(tanks / 20)),
     strikes: Math.min(1, S.sides[side].air),
+    shells: Math.min(9, Math.round(((sum((d) => d.guns) + back.reduce((a, d) => a + d.guns, 0)) / 12) * (ds.every((d) => d.supplied) ? 1 : 0.5))),
     ammo: ds.every((d) => d.supplied) ? 1 : 0.5, bot: botLevel(S, side),
   };
 }
 /** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
 function shape(t: TacSetup): TacSetup {
   const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
-  if (t.kind === 'raid') { Object.assign(a, { tickets: 12, tanks: 0, strikes: 0 }); Object.assign(d, { tickets: 9, tanks: 0, strikes: 0 }); t.night = true; }
-  if (t.kind === 'ambush') { Object.assign(a, { tickets: 10, tanks: 0, strikes: 0 }); Object.assign(d, { tickets: 16, tanks: 0, strikes: 0 }); if (t.terrain === 'city') t.terrain = 'forest'; t.trench = 0; }
+  if (t.kind === 'raid') { Object.assign(a, { tickets: 12, tanks: 0, strikes: 0, shells: 0 }); Object.assign(d, { tickets: 9, tanks: 0, strikes: 0, shells: 0 }); t.night = true; }
+  if (t.kind === 'ambush') { Object.assign(a, { tickets: 10, tanks: 0, strikes: 0, shells: 0 }); Object.assign(d, { tickets: 16, tanks: 0, strikes: 0, shells: 0 }); if (t.terrain === 'city') t.terrain = 'forest'; t.trench = 0; }
   if (t.kind === 'landing') { a.tanks = 0; d.tanks = Math.min(1, d.tanks); a.tickets = Math.round(a.tickets * 1.15); t.trench = Math.max(0.5, t.trench); }
   if (t.kind === 'siege') { a.tickets = Math.round(a.tickets * 1.15); a.tanks = Math.max(1, a.tanks); d.tanks = Math.min(1, d.tanks); }
   return t;
@@ -68,7 +70,8 @@ function make(S: State, M: WorldMap, prov: number, kind: TacKind, atk: number[],
   const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
   // 나라 번호가 작은 쪽이 늘 서쪽이라 색과 방향이 헷갈리지 않는다.
   const attacker: TSide = A[0].side < D[0].side ? 0 : 1;
-  const a = sideSetup(S, A, A[0].side), d = sideSetup(S, D, D[0].side);
+  const back = (side: Side, at: number[]) => S.divs.filter((x) => x.alive && x.gun && at.includes(x.gun.to) && !hostile(S, x.side, side) && !A.includes(x) && !D.includes(x));
+  const a = sideSetup(S, A, A[0].side, back(A[0].side, [prov])), d = sideSetup(S, D, D[0].side, back(D[0].side, A.map((x) => x.loc)));
   return shape({
     kind, seed: (S.seed * 31 + S.hour * 977 + prov) | 0, terrain: M.provs[prov].terrain, place: M.provs[prov].name, prov,
     attacker, sides: attacker ? [d, a] : [a, d], trench: Math.max(0, ...D.map((x) => x.dig)), night: false, atk, def, op,
@@ -76,26 +79,26 @@ function make(S: State, M: WorldMap, prov: number, kind: TacKind, atk: number[],
 }
 /** 전략 없이 바로 한 판 */
 export function quickSetup(kind: TacKind, terrain: Terrain, attacker: TSide, seed: number, bots: [BotLevel, BotLevel] = [1, 1]): TacSetup {
-  const side = (i: number): TacSideSetup => ({ label: i ? '카르덴 부대' : '벨로아 부대', nation: i, short: i ? '카르덴' : '벨로아', tickets: 46, skill: 0.65, tanks: 1, strikes: 1, ammo: 1, bot: bots[i] });
+  const side = (i: number): TacSideSetup => ({ label: i ? '카르덴 부대' : '벨로아 부대', nation: i, short: i ? '카르덴' : '벨로아', tickets: 46, skill: 0.65, tanks: 1, strikes: 1, shells: 3, ammo: 1, bot: bots[i] });
   return shape({ kind, seed, terrain, place: KINDS[kind].name, prov: -1, attacker, sides: [side(0), side(1)], trench: kind === 'control' ? 0 : 0.5, night: false, atk: [], def: [], op: 'quick' });
 }
 /** 바로 전투의 세부 설정 */
-export interface QuickSide { tickets: number; tanks: number; strikes: number; /** 0 신병, 1 보통, 2 정예 */ skill: number }
+export interface QuickSide { tickets: number; tanks: number; strikes: number; shells: number; /** 0 신병, 1 보통, 2 정예 */ skill: number }
 export interface QuickRules { time: number; sides: [QuickSide, QuickSide] }
 /** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
 export const tankOk = (kind: TacKind, attacker: TSide, side: number) => kind !== 'raid' && kind !== 'ambush' && !(kind === 'landing' && side === attacker);
 export function baseQuick(kind: TacKind, attacker: TSide): QuickRules {
-  return { time: TIME[kind], sides: quickSetup(kind, 'plain', attacker, 1).sides.map((s) => ({ tickets: s.tickets, tanks: s.tanks, strikes: s.strikes, skill: 1 })) as QuickRules['sides'] };
+  return { time: TIME[kind], sides: quickSetup(kind, 'plain', attacker, 1).sides.map((s) => ({ tickets: s.tickets, tanks: s.tanks, strikes: s.strikes, shells: s.shells, skill: 1 })) as QuickRules['sides'] };
 }
 export function cleanQuick(x: unknown, kind: TacKind, attacker: TSide): QuickRules {
   const b = baseQuick(kind, attacker), o = (x ?? {}) as Partial<QuickRules>;
   const num = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or);
-  return { time: num(o.time, 90, 600, b.time), sides: b.sides.map((d, i) => { const q = ((Array.isArray(o.sides) ? o.sides[i] : null) ?? {}) as Partial<QuickSide>; return { tickets: num(q.tickets, 0, 150, d.tickets), tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0, strikes: num(q.strikes, 0, 5, d.strikes), skill: num(q.skill, 0, 2, 1) }; }) as QuickRules['sides'] };
+  return { time: num(o.time, 90, 600, b.time), sides: b.sides.map((d, i) => { const q = ((Array.isArray(o.sides) ? o.sides[i] : null) ?? {}) as Partial<QuickSide>; return { tickets: num(q.tickets, 0, 150, d.tickets), tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0, strikes: num(q.strikes, 0, 5, d.strikes), shells: num(q.shells, 0, 9, d.shells), skill: num(q.skill, 0, 2, 1) }; }) as QuickRules['sides'] };
 }
 export function withQuick(t: TacSetup, q: QuickRules | null): TacSetup {
   if (!q) return t;
   t.time = q.time;
-  t.sides.forEach((s, i) => { const r = q.sides[i]; Object.assign(s, { tickets: r.tickets, tanks: r.tanks, strikes: r.strikes, skill: [0.4, 0.65, 0.9][r.skill] }); });
+  t.sides.forEach((s, i) => { const r = q.sides[i]; Object.assign(s, { tickets: r.tickets, tanks: r.tanks, strikes: r.strikes, shells: r.shells, skill: [0.4, 0.65, 0.9][r.skill] }); });
   return t;
 }
 export const tacSideOf = (t: TacSetup, S: State, nation: Side): TSide | -1 =>

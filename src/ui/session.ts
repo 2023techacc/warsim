@@ -344,12 +344,12 @@ export class Session {
   }
   private feed(id: string, i: Input) {
     const h = this.b?.humans.find((x) => x.pid === id && !x.quit);
-    if (h) h.inp = { ...i, reload: i.reload || h.inp.reload, special: i.special || h.inp.special, strike: i.strike || h.inp.strike };
+    if (h) h.inp = { ...i, reload: i.reload || h.inp.reload, special: i.special || h.inp.special, strike: i.strike || h.inp.strike, shell: i.shell || h.inp.shell };
   }
   input(i: Input) {
     if (!this.up) { this.feed(this.me, i); return; }
     const p = this.inp;
-    this.inp = { ...i, reload: i.reload || p.reload, special: i.special || p.special, strike: i.strike || p.strike };
+    this.inp = { ...i, reload: i.reload || p.reload, special: i.special || p.special, strike: i.strike || p.strike, shell: i.shell || p.shell };
   }
   private closeBattle() {
     const b = this.b!, t = this.setup!, r = b.over!;
@@ -378,7 +378,7 @@ export class Session {
     if (this.role === 'guest') {
       if (!this.b) return;
       this.mirror?.advance(dt, this.inp);
-      if ((this.inT -= dt) <= 0) { this.inT = 1 / 30; this.up!.send({ k: 'in', i: this.inp }); this.inp = { ...this.inp, reload: false, special: false, strike: false }; }
+      if ((this.inT -= dt) <= 0) { this.inT = 1 / 30; this.up!.send({ k: 'in', i: this.inp }); this.inp = { ...this.inp, reload: false, special: false, strike: false, shell: false }; }
       return;
     }
     if (this.b) {

@@ -49,7 +49,7 @@ describe('나라 구성', () => {
   });
   test('나라 수가 바뀌면 세부 설정도 따라가고 고친 값은 남는다', () => {
     const c = cfg(); c.rules = baseRules('custom', c.world); c.rules.nations[0].army[0].n = 9; c.rules.nations[0].prod = 200;
-    go(c, 'n:1'); expect(c.rules.nations).toHaveLength(3); expect(c.rules.nations[0]).toMatchObject({ prod: 200 }); expect(divCount('custom', c.rules, 0, c.world)).toBe(9 + c.rules.nations[0].army[1].n);
+    go(c, 'n:1'); expect(c.rules.nations).toHaveLength(3); expect(c.rules.nations[0]).toMatchObject({ prod: 200 }); expect(divCount('custom', c.rules, 0, c.world)).toBe(c.rules.nations[0].army.reduce((a, u) => a + u.n, 0)); expect(c.rules.nations[0].army[0].n).toBe(9);
     Object.assign(c, { shape: 'wild' as ShapeId }); settle(c, { shape: 'wild' }); expect(c.world!.cap).toHaveLength(3); sound(c.world!);
     Object.assign(c, { mode: 'classic' }); settle(c, { mode: 'classic' }); expect(c.world).toBe(null); expect(c.rules!.nations).toHaveLength(2);
   });

@@ -1,4 +1,4 @@
-import { apply, atkPower, battleOf, botLevel, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, supplyNet, turnOrder, visibleSet } from './engine';
+import { apply, atkPower, battleOf, botLevel, cantShell, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, supplyNet, turnOrder, visibleSet } from './engine';
 import { runOps } from './ops';
 import { capOf } from './rules';
 import { pick, rand, range } from './rng';
@@ -9,7 +9,7 @@ import type { CorpsNo, Div, Seat, Side, State, WorldMap } from './types';
 export function runBots(S: State, M: WorldMap) {
   if (S.lesson === 'hold') return;
   if (S.lesson === 'mine') {
-    for (const d of divsOf(S, 0)) { const seat = seatOfDiv(S, d); if (d.alive && !seat.human) division(S, M, d, seat); }
+    for (const d of divsOf(S, 0)) { const seat = seatOfDiv(S, d); if (d.alive && !seat.human) { division(S, M, d, seat); guns(S, M, d, seat); } }
     return;
   }
   for (const side of turnOrder(S)) {
@@ -31,7 +31,7 @@ export function runBots(S: State, M: WorldMap) {
   for (const d of turnOrder(S).flatMap((side) => divsOf(S, side))) {
     const seat = seatOfDiv(S, d);
     // 쉬움은 굼뜨게, 어려움은 매시간 판단한다.
-    if (d.alive && !seat.human && (S.hour + d.id) % [3, 2, 1][botLevel(S, d.side)] === 0) division(S, M, d, seat);
+    if (d.alive && !seat.human && (S.hour + d.id) % [3, 2, 1][botLevel(S, d.side)] === 0) { division(S, M, d, seat); guns(S, M, d, seat); }
   }
 }
 
@@ -135,6 +135,20 @@ function corps(S: State, M: WorldMap, me: Seat, c: CorpsNo) {
     apply(S, M, me.id, { t: 'order', div: d.id, kind: 'hold', target: t.id });
     t.w = t.w * 0.45 - 40;
   }
+}
+
+/** 포격할 이웃을 고른다. 아군이 치는 곳, 아군을 치러 온 적, 곧 칠 곳, 참호가 깊은 곳 차례다. */
+function guns(S: State, M: WorldMap, d: Div, me: Seat) {
+  if (d.gun?.man || d.guns < 10 || d.moveTo >= 0 || !d.supplied) return;
+  const lv = botLevel(S, d.side), want = d.order?.kind === 'attack' ? findPath(S, M, d.side, d.loc, d.order.target)[0] : -1;
+  const t = M.provs[d.loc].adj.filter((q) => !cantShell(S, M, d, q)).map((q) => {
+    const help = S.battles.some((b) => b.prov === q && !hostile(S, b.atkSide, d.side)), save = S.battles.some((b) => hostile(S, b.atkSide, d.side) && !hostile(S, S.divs[b.def[0]].side, d.side) && b.atk.some((i) => S.divs[i].loc === q));
+    return { q, s: (help ? 4 : 0) + (save ? 3 : 0) + (q === want ? 2 : 0) + Math.max(...enemiesAt(S, q, d.side).map((e) => e.dig)) + (d.gun?.to === q ? 0.3 : 0) };
+  }).sort((a, b) => b.s - a.s)[0];
+  // 쉬움은 싸움이 벌어졌을 때만 쏜다. 보병사단의 포는 아껴 두었다가 필요할 때 쓴다.
+  const need = lv === 0 ? 3 : d.kind === 'art' ? 0.15 : lv === 2 ? 0.6 : 2;
+  const to = t && t.s >= need ? t.q : -1;
+  if (to !== (d.gun?.to ?? -1)) apply(S, M, me.id, { t: 'shell', div: d.id, prov: to < 0 ? d.gun!.to : to, on: to >= 0 });
 }
 
 const say = (S: State, d: Div, excuse: string) => { if (d.excuse !== excuse) { d.excuse = excuse; if (excuse) radio(S, d, excuse); } };

@@ -23,7 +23,7 @@ export class WarLesson {
     for (const x of S.divs) if (x !== d && (x.loc === this.foe || x.loc === f.id)) x.loc = M.provs.find((q) => S.owner[q.id] === x.side && q.capital)!.id;
     d.loc = back;
     const e = S.divs.find((x) => x.side === 1 && x.kind === 'inf' && x.corps === 1)!;
-    Object.assign(e, { loc: this.foe, org: 38, men: 55, guns: 6, dig: 0 });
+    Object.assign(e, { loc: this.foe, org: 38, men: 55, guns: 6, dig: 0.3 });
     for (let i = 1; i <= 2; i++) Object.assign(S.divs[i], { org: 95 });
     S.log = [];
     const nm = (i: number) => M.provs[i].name, D = () => S.divs[p.div];
@@ -34,7 +34,8 @@ export class WarLesson {
       { title: '조직력과 병력', text: () => '초록 막대는 조직력, 노란 막대는 병력입니다. 조직력이 바닥나면 병력이 남아 있어도 물러납니다. 쉬면 조직력이 회복됩니다.' },
       { title: '이동', text: () => `전선으로 가겠습니다. ${nm(this.near)} 지역을 누르고 '이동'을 누르십시오.`, mark: () => this.near, done: () => D().loc === this.near || D().moveTo === this.near || D().path.includes(this.near) },
       { title: '시간', text: () => `명령을 내려도 시간이 흘러야 움직입니다. 위쪽 '보통'이나 '빠름'을 누르고 도착할 때까지 기다리십시오.${matchMedia('(pointer: coarse)').matches ? '' : ' 스페이스바로 멈출 수 있습니다.'}`, mark: () => this.near, done: () => { if (D().loc !== this.near && D().moveTo < 0) this.back('이동'); return D().loc === this.near; } },
-      { title: '공격', text: () => `앞쪽 ${nm(this.foe)}에 지친 적이 있습니다. 그 지역을 누르고 '공격'을 누르십시오.`, mark: () => this.foe, done: () => D().moveTo === this.foe || S.owner[this.foe] === 0 },
+      { title: '포격', text: () => `앞쪽 ${nm(this.foe)}에 지친 적이 참호를 파고 있습니다. 그 지역을 누르고 '포격'을 누르십시오. 12시간마다 쏘아 참호와 조직력을 깎습니다.`, mark: () => this.foe, done: () => D().gun?.to === this.foe || (D().gunAt ?? 0) > 0 },
+      { title: '공격', text: () => `이제 공격합니다. ${nm(this.foe)} 지역을 누르고 '공격'을 누르십시오. 움직이면 포격은 멈춥니다.`, mark: () => this.foe, done: () => D().moveTo === this.foe || S.owner[this.foe] === 0 },
       { title: '전투', text: () => battleOf(S, D().id) ? `교전 중입니다. 시간을 흘려보내며 지켜봐도 되고, '전투 참가'를 눌러 직접 싸우면 더 빨리 이깁니다.` : '시간을 흐르게 해서 적을 밀어내고 땅을 차지하십시오.', mark: () => this.foe,
         done: () => { if (S.owner[this.foe] === 0 && D().loc === this.foe) return true; if (D().moveTo !== this.foe) { D().org = Math.max(D().org, 90); this.back('공격'); } return false; } },
       { title: '참호와 보급', text: () => '한곳에 머물면 참호를 파서 방어가 단단해집니다. 보급은 수도와 이어진 땅에만 닿습니다. 적의 뒤를 끊으면 싸우지 않고도 이길 수 있습니다.' },

@@ -27,6 +27,7 @@ function train(until = 99) {
     else if (n === '장전') i.reload = true;
     else if (n === '엄폐') i.crouch = true;
     else if (n === '수류탄' && foe) { i.ax = foe.x; i.ay = foe.y; i.special = u.spCd <= 0; }
+    else if (n === '포격 요청') { i.ax = 1645; i.ay = 560; i.shell = true; }
     else if (n === '폭격 요청') { i.ax = 1650; i.ay = 440; i.strike = true; }
     else if (n === '분대 지휘') h.order = { k: 'follow' };
     b.update(dt); d.update(dt);
@@ -35,14 +36,14 @@ function train(until = 99) {
 }
 test('전투 훈련은 안내대로 하면 끝까지 마칠 수 있다', () => {
   const { d, b, seen } = train();
-  expect(seen).toEqual(['이동', '달리기', '사격', '장전', '엄폐', '수류탄', '폭격 요청', '분대 지휘', '거점 점령']);
+  expect(seen).toEqual(['이동', '달리기', '사격', '장전', '엄폐', '수류탄', '포격 요청', '폭격 요청', '분대 지휘', '거점 점령']);
   expect(d.finished).toBe(true);
   expect(d.step.title).toBe('거점 점령'); // 끝난 뒤에도 화면이 읽는다.
   expect(b.over!.winner).toBe(0);
   expect(b.t).toBeLessThan(200);
 });
 test('훈련 중에는 죽거나 오래 있어도 지지 않는다', () => {
-  const { d, b } = train(8);
+  const { d, b } = train(9);
   for (let t = 0; t < 1200; t += 1 / 30) { b.humans[0].inp = { ...IDLE }; const u = b.body(0)!; if (u.alive && Math.floor(t) % 15 === 0) { u.alive = false; u.respawn = 2; } b.update(1 / 30); d.update(1 / 30); if (d.finished) break; }
   expect(b.over === null || b.over.winner === 0).toBe(true);
   expect(b.tickets[0]).toBeGreaterThan(0);
@@ -59,6 +60,7 @@ test('지휘 훈련도 안내대로 하면 끝까지 마칠 수 있다', () => {
     else if (q.title === '지도 보기') v.x += 50;
     else if (q.title === '내 사단') v.sel = t;
     else if (q.title === '이동' || q.title === '공격') mv();
+    else if (q.title === '포격') expect(apply(S, M, p.seat, { t: 'shell', div: p.div, prov: t, on: true }).ok).toBe(true);
     else if (q.title === '군단장') for (const x of S.divs.filter((x) => x.side === 0 && x.corps === 0).slice(0, 2)) expect(apply(S, M, p.seat, { t: 'order', div: x.id, kind: 'attack', target: t }).ok).toBe(true);
     else hours(80, () => L.step !== q);
     L.check(v);

@@ -1064,16 +1064,24 @@ var LEVELS = [
 	}
 ];
 // src/sim/rules.ts
-/** 편제: 대대 수로 정한다. 기본값이 예전부터 쓰던 사단과 똑같다. */
-var BASE = [{
-	inf: 5,
-	arm: 1,
-	art: 2
-}, {
-	inf: 5,
-	arm: 4,
-	art: 1
-}];
+/** 편제: 대대 수로 정한다. 차례로 보병, 기갑, 포병사단 */
+var BASE = [
+	{
+		inf: 5,
+		arm: 1,
+		art: 2
+	},
+	{
+		inf: 5,
+		arm: 4,
+		art: 1
+	},
+	{
+		inf: 5,
+		arm: 0,
+		art: 3
+	}
+];
 var TPL_MAX = {
 	inf: 8,
 	arm: 6,
@@ -1094,51 +1102,63 @@ var TANKS = [
 	34,
 	44
 ];
-/** 봇끼리 128판씩 붙여 표준과 승률이 비슷하게 맞췄다. */
+var few = (n) => n >= 3 ? 1 : 0, none = () => 0;
 var PRESETS = [
 	{
 		id: "base",
 		name: "표준",
-		tpl: BASE
+		tpl: BASE,
+		art: few
 	},
 	{
 		id: "inf",
 		name: "보병 중심",
-		tpl: [{
-			inf: 7,
-			arm: 0,
-			art: 1
-		}, {
-			inf: 6,
-			arm: 3,
-			art: 1
-		}]
+		tpl: [
+			{
+				inf: 7,
+				arm: 0,
+				art: 1
+			},
+			{
+				inf: 6,
+				arm: 3,
+				art: 1
+			},
+			BASE[2]
+		],
+		art: none
 	},
 	{
 		id: "arm",
 		name: "기갑 중심",
-		tpl: [{
-			inf: 5,
-			arm: 2,
-			art: 1
-		}, {
-			inf: 4,
-			arm: 6,
-			art: 1
-		}]
+		tpl: [
+			{
+				inf: 5,
+				arm: 2,
+				art: 1
+			},
+			{
+				inf: 4,
+				arm: 6,
+				art: 1
+			},
+			BASE[2]
+		],
+		art: none
 	},
 	{
 		id: "art",
 		name: "포병 중심",
-		tpl: [{
-			inf: 5,
-			arm: 0,
-			art: 3
-		}, {
-			inf: 5,
-			arm: 4,
-			art: 1
-		}]
+		tpl: [
+			BASE[0],
+			BASE[1],
+			{
+				inf: 5,
+				arm: 0,
+				art: 4
+			}
+		],
+		art: (n) => Math.ceil(n / 2)
 	}
 ];
 /** 가득 채웠을 때의 병력, 전차, 포 */
@@ -1157,28 +1177,49 @@ function tplStats(t) {
 		fast: t.arm >= 4
 	};
 }
+var KIND_NO = {
+	inf: 0,
+	armor: 1,
+	art: 2
+};
 /** 편제 번호가 없는 예전 사단은 보병이 0번, 기갑이 1번이다. */
 var tplOf = (S, d) => {
-	const i = d.tpl ?? (d.kind === "armor" ? 1 : 0);
+	const i = d.tpl ?? KIND_NO[d.kind];
 	return S.rules?.nations[d.side].army[i] ?? BASE[i] ?? BASE[0];
 };
 var CAPS = BASE.map(tplCap);
-var capOf = (S, d) => S.rules ? tplCap(tplOf(S, d)) : CAPS[d.kind === "armor" ? 1 : 0];
+var capOf = (S, d) => S.rules ? tplCap(tplOf(S, d)) : CAPS[KIND_NO[d.kind]];
 /** 전차 대대가 셋 이상이면 기갑사단이라고 부른다. */
 var isArmor = (t) => t.arm >= 3;
+/** 기갑이 아니면서 포병 대대가 셋 이상이면 포병사단이다. */
+var kindOfTpl = (t) => isArmor(t) ? "armor" : t.art >= 3 ? "art" : "inf";
+var KIND_NAME = {
+	inf: "보병사단",
+	armor: "기갑사단",
+	art: "포병사단"
+};
 var prodRate = (S, side) => (S.rules?.nations[side].prod ?? 100) / 100;
 var airMax = (S, side) => S.rules?.nations[side].air ?? 2;
 var armyCount = (n) => n.army.reduce((a, u) => a + u.n, 0);
-var baseArmy = (divs) => {
-	const k = Math.min(2, Math.floor(divs / 2));
-	return [{
-		...BASE[0],
-		n: divs - k
-	}, {
-		...BASE[1],
-		n: k
-	}];
+/** 편제 묶음으로 사단 all개를 꾸린다. 그중 arm개가 기갑이다. */
+var fill = (p, all, arm) => {
+	const g = p.art(all - arm);
+	return [
+		{
+			...p.tpl[0],
+			n: all - arm - g
+		},
+		{
+			...p.tpl[1],
+			n: arm
+		},
+		...g ? [{
+			...p.tpl[2],
+			n: g
+		}] : []
+	];
 };
+var baseArmy = (divs) => fill(PRESETS[0], divs, Math.min(2, Math.floor(divs / 2)));
 /** 모드가 정한 기본 병력에서 출발한다. */
 function baseRules(mode, w) {
 	const m = modeWith(mode, w);
@@ -1244,7 +1285,10 @@ function runBots(S, M) {
 	if (S.lesson === "mine") {
 		for (const d of divsOf(S, 0)) {
 			const seat = seatOfDiv(S, d);
-			if (d.alive && !seat.human) division(S, M, d, seat);
+			if (d.alive && !seat.human) {
+				division(S, M, d, seat);
+				guns(S, M, d, seat);
+			}
 		}
 		return;
 	}
@@ -1272,7 +1316,10 @@ function runBots(S, M) {
 			3,
 			2,
 			1
-		][botLevel(S, d.side)] === 0) division(S, M, d, seat);
+		][botLevel(S, d.side)] === 0) {
+			division(S, M, d, seat);
+			guns(S, M, d, seat);
+		}
 	}
 }
 var dist$1 = (M, a, b) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
@@ -1435,6 +1482,26 @@ function corps(S, M, me, c) {
 		t.w = t.w * .45 - 40;
 	}
 }
+/** 포격할 이웃을 고른다. 아군이 치는 곳, 아군을 치러 온 적, 곧 칠 곳, 참호가 깊은 곳 차례다. */
+function guns(S, M, d, me) {
+	if (d.gun?.man || d.guns < 10 || d.moveTo >= 0 || !d.supplied) return;
+	const lv = botLevel(S, d.side), want = d.order?.kind === "attack" ? findPath(S, M, d.side, d.loc, d.order.target)[0] : -1;
+	const t = M.provs[d.loc].adj.filter((q) => !cantShell(S, M, d, q)).map((q) => {
+		const help = S.battles.some((b) => b.prov === q && !hostile(S, b.atkSide, d.side)), save = S.battles.some((b) => hostile(S, b.atkSide, d.side) && !hostile(S, S.divs[b.def[0]].side, d.side) && b.atk.some((i) => S.divs[i].loc === q));
+		return {
+			q,
+			s: (help ? 4 : 0) + (save ? 3 : 0) + (q === want ? 2 : 0) + Math.max(...enemiesAt(S, q, d.side).map((e) => e.dig)) + (d.gun?.to === q ? .3 : 0)
+		};
+	}).sort((a, b) => b.s - a.s)[0];
+	const need = lv === 0 ? 3 : d.kind === "art" ? .15 : lv === 2 ? .6 : 2;
+	const to = t && t.s >= need ? t.q : -1;
+	if (to !== (d.gun?.to ?? -1)) apply(S, M, me.id, {
+		t: "shell",
+		div: d.id,
+		prov: to < 0 ? d.gun.to : to,
+		on: to >= 0
+	});
+}
 var say = (S, d, excuse) => {
 	if (d.excuse !== excuse) {
 		d.excuse = excuse;
@@ -1567,7 +1634,11 @@ var skillOf = (S, seat) => seat.human ? seat.skill : Math.max(.05, Math.min(1, s
 	0,
 	.3
 ][botLevel(S, seat.side)]));
-var divLabel = (d) => `제${d.num}${d.kind === "armor" ? "기갑" : ""}사단`;
+var divLabel = (d) => `제${d.num}${{
+	inf: "",
+	armor: "기갑",
+	art: "포병"
+}[d.kind]}사단`;
 var clock = (h) => {
 	const t = h + START_HOUR;
 	return {
@@ -1719,7 +1790,7 @@ function newState(M, seed, modeId = "classic", level = 1, rules) {
 			types[zip[i]] = k;
 		});
 		for (let i = 0; i < divN; i++) {
-			const corps = i < half ? 0 : 1, tpl = types[i], kind = isArmor(army[tpl]) ? "armor" : "inf", full = tplCap(army[tpl]);
+			const corps = i < half ? 0 : 1, tpl = types[i], kind = kindOfTpl(army[tpl]), full = tplCap(army[tpl]);
 			divs.push({
 				id: divs.length,
 				side,
@@ -1864,6 +1935,7 @@ function upgrade(raw) {
 			...o
 		};
 		if (S.rules) S.rules = cleanRules(S.rules, S.mode, S.world);
+		for (const d of S.divs) if (d.kind === "inf" && S.rules) d.kind = kindOfTpl(tplOf(S, d));
 		return S;
 	}
 	if (o.v !== 1 || !o.player) return null;
@@ -2038,11 +2110,27 @@ function apply(S, M, seat, cmd) {
 				d.prog = 0;
 			}
 			d.path = path.slice(1);
+			d.gun = null;
 			return yes(`${josa(tp.name, "으로")} 이동합니다.`);
 		}
 		case "halt":
 			if (!ownDiv) return no$1("사단은 사단장만 직접 움직입니다.");
+			d.gun = null;
 			return halt(d);
+		case "shell": {
+			if (!ownDiv && !ownCorps && me.level !== "S") return no$1("예하 사단에만 포격을 명령할 수 있습니다.");
+			if (!cmd.on) {
+				d.gun = null;
+				return yes("포격을 멈췄습니다.");
+			}
+			const why = cantShell(S, M, d, cmd.prov);
+			if (why) return no$1(why);
+			d.gun = {
+				to: cmd.prov,
+				man: me.human
+			};
+			return yes(`${josa(divLabel(d), "이")} ${josa(tp.name, "을")} 포격합니다.`);
+		}
 	}
 }
 function halt(d) {
@@ -2050,6 +2138,47 @@ function halt(d) {
 	d.prog = 0;
 	d.path = [];
 	return yes("정지하고 참호를 팝니다.");
+}
+/** 이 사단이 그 지역을 포격할 수 없는 까닭. 할 수 있으면 빈 글 */
+function cantShell(S, M, d, to) {
+	if (!M.provs[d.loc].adj.includes(to) || M.provs[to].sea.includes(d.loc)) return "포가 닿지 않는 곳입니다.";
+	if (!enemiesAt(S, to, d.side).length) return "그곳에는 적이 없습니다.";
+	if (d.guns < 10) return `포가 모자랍니다. 10문은 있어야 합니다.`;
+	if (d.moveTo >= 0) return "움직이는 중에는 포를 쏠 수 없습니다.";
+	return d.supplied ? "" : "보급이 끊겨 포탄이 없습니다.";
+}
+/** 한 번 쏠 때의 세기. 포를 가득 채운 포병사단이 1에 가깝다. */
+var shellPower = (S, d) => d.guns / 40 * (.85 + .3 * skillOf(S, seatOfDiv(S, d)));
+/** 표적을 정해 둔 사단은 12시간마다 쏜다. 참호를 부수고 조직력을 깎지만 포격만으로 적을 무너뜨리지는 못한다. */
+function shelling(S, M) {
+	if (S.shells?.length) S.shells = S.shells.filter((x) => S.hour - x.h < 3);
+	for (const d of S.divs) {
+		if (!d.gun) continue;
+		if (!d.alive || cantShell(S, M, d, d.gun.to)) {
+			d.gun = null;
+			continue;
+		}
+		if (S.hour < (d.gunAt ?? 0) || isFighting(S, d)) continue;
+		const to = d.gun.to, k = shellPower(S, d);
+		d.gunAt = S.hour + 12;
+		d.guns = Math.max(0, d.guns - .6);
+		for (const e of enemiesAt(S, to, d.side)) {
+			e.org = Math.max(Math.min(e.org, 25), e.org - 7 * k);
+			e.dig = Math.max(0, e.dig - .3 * k);
+			e.men = Math.max(5, e.men - .8 * k);
+			if (S.players.some((p) => p.div === e.id) && S.hour >= (e.hitAt ?? 0)) {
+				e.hitAt = S.hour + 48;
+				radio(S, e, `적 포격을 받고 있습니다. 참호가 무너지고 있습니다.`);
+			}
+		}
+		(S.shells ??= []).push({
+			from: d.loc,
+			to,
+			side: d.side,
+			h: S.hour
+		});
+		if (S.battles.some((b) => b.prov === to && !hostile(S, b.atkSide, d.side))) credit(S, d, 1);
+	}
 }
 function strike(S, M, side, prov) {
 	const sd = S.sides[side];
@@ -2075,6 +2204,7 @@ function step$1(S, M) {
 	S.hour++;
 	supply(S, M);
 	runBots(S, M);
+	shelling(S, M);
 	fight(S, M);
 	march(S, M);
 	recover(S, M);
@@ -2176,6 +2306,7 @@ function retreat(S, M, d, b) {
 	const from = M.provs[d.loc];
 	halt(d);
 	d.dig = 0;
+	d.gun = null;
 	if (!opts.length || !d.supplied && d.outH > 0 && S.hour - (d.fled ?? -99) < 24) {
 		destroy(S, M, d, b.atk);
 		return;
@@ -2189,6 +2320,7 @@ function destroy(S, M, d, by) {
 	d.alive = false;
 	d.rebuildAt = S.hour + 96;
 	d.order = null;
+	d.gun = null;
 	log$1(S, {
 		kind: "front",
 		prov: d.loc,
@@ -8997,7 +9129,7 @@ function soldier(g, u, n, me, mySquad, t) {
 	g.lineCap = "butt";
 	g.beginPath();
 	g.moveTo(4 + kick, 3.5);
-	g.lineTo((u.cls === "at" ? 20 : 25) + kick, 3);
+	g.lineTo((u.cls === "at" ? 20 : u.cls === "mortar" ? 16 : 25) + kick, 3);
 	g.stroke();
 	g.strokeStyle = "#6e4a2b";
 	g.lineWidth = 3;
@@ -9005,6 +9137,16 @@ function soldier(g, u, n, me, mySquad, t) {
 	g.moveTo(2 + kick, 3.6);
 	g.lineTo(13 + kick, 3.3);
 	g.stroke();
+	if (u.cls === "mortar") {
+		g.fillStyle = "#2b2d22";
+		g.fillRect(-16, -9, 5, 18);
+		g.strokeStyle = "#5c6147";
+		g.lineWidth = 6;
+		g.beginPath();
+		g.moveTo(-14, -7);
+		g.lineTo(-9, 9);
+		g.stroke();
+	}
 	if (u.cls === "at") {
 		g.strokeStyle = "#4d5138";
 		g.lineWidth = 4.5;
@@ -9124,7 +9266,7 @@ function goal(b, h, p) {
 	if (b.s.kind === "siege" && b.f.gate && !b.breached && b.zone > 0 && h.side === b.s.attacker) return b.f.gate;
 	return b.cur;
 }
-function draw(g, b, ground, cam, W, H, dpr, aim, hu) {
+function draw(g, b, ground, cam, W, H, dpr, aim, hu, lob = null) {
 	const f = b.f, h = b.humans[hu], p = b.body(hu), nat = [b.s.sides[0].nation, b.s.sides[1].nation];
 	if (!h || !p) return;
 	const me = h.side, control = b.s.kind === "control", ambush = b.s.kind === "ambush";
@@ -9335,6 +9477,29 @@ function draw(g, b, ground, cam, W, H, dpr, aim, hu) {
 		g.fillRect(q.x, q.y, Math.max(3, q.w - 4), Math.max(3, q.h - 4));
 	}
 	for (const n of b.nades) {
+		if (n.lob) {
+			const k = Math.min(1, n.t / n.dur), up = Math.sin(k * Math.PI) * 150, c = n.side === me ? "#ffd23e" : "#ff5a36";
+			if (vis(n.tx, n.ty) && (n.side === me || n.dur - n.t < 1.3)) {
+				g.strokeStyle = c;
+				g.lineWidth = 2.5;
+				g.setLineDash([7, 6]);
+				g.beginPath();
+				g.arc(n.tx, n.ty, 68 - 34 * k, 0, 7);
+				g.stroke();
+				g.setLineDash([]);
+			}
+			if (vis(n.x, n.y)) {
+				g.fillStyle = "rgba(20,18,10,.35)";
+				g.beginPath();
+				g.ellipse(n.x + 3, n.y + 4, 5, 3.5, 0, 0, 7);
+				g.fill();
+				g.fillStyle = "#262a1c";
+				g.beginPath();
+				g.ellipse(n.x, n.y - up, 4 + up / 50, 6 + up / 40, 0, 0, 7);
+				g.fill();
+			}
+			continue;
+		}
 		const up = Math.sin(Math.min(1, n.t / (n.dur * .62)) * Math.PI) * 26;
 		g.fillStyle = "rgba(20,18,10,.35)";
 		g.beginPath();
@@ -9445,9 +9610,26 @@ function draw(g, b, ground, cam, W, H, dpr, aim, hu) {
 		g.lineWidth = 3;
 		g.setLineDash([10, 8]);
 		g.beginPath();
-		g.arc(s.x, s.y, 120, 0, 7);
+		g.arc(s.x, s.y, s.gun ? 100 : 120, 0, 7);
 		g.stroke();
 		g.setLineDash([]);
+	}
+	if (lob) {
+		g.strokeStyle = p.special > 0 ? "#ffd23e" : "#b9b39a";
+		g.lineWidth = 2;
+		g.setLineDash([4, 7]);
+		g.beginPath();
+		g.moveTo(p.x, p.y);
+		g.lineTo(lob.x, lob.y);
+		g.stroke();
+		g.setLineDash([]);
+		g.beginPath();
+		g.arc(lob.x, lob.y, 30, 0, 7);
+		g.moveTo(lob.x - 7, lob.y);
+		g.lineTo(lob.x + 7, lob.y);
+		g.moveTo(lob.x, lob.y - 7);
+		g.lineTo(lob.x, lob.y + 7);
+		g.stroke();
 	}
 	if (b.mark) {
 		const m = b.mark, r = m.r + Math.sin(b.t * 5) * 3;
@@ -9599,971 +9781,6 @@ function minimap(c, b, hu) {
 		if (!o.quit && o.side === me && u?.alive && u !== p) dot(u.x, u.y, 3.2, "#fff6d6");
 	}
 	if (p.alive) dot(p.x, p.y, 4, "#ffd23e");
-}
-// src/tac/types.ts
-/** 제한 시간(초) */
-var TIME = {
-	raid: 150,
-	ambush: 200,
-	control: 240,
-	siege: 230,
-	landing: 220,
-	assault: 200
-};
-var KINDS = {
-	assault: {
-		name: "진지전",
-		desc: "거점 세 곳을 차례로 뚫는 정면 공격",
-		atk: "거점 세 곳을 앞에서부터 차례로 점령하십시오.",
-		def: "시간이 다 될 때까지 거점을 지키십시오."
-	},
-	siege: {
-		name: "공성전",
-		desc: "폭발물로 성벽을 부수고 안으로 돌입",
-		atk: "바깥 진지를 빼앗고, 수류탄과 로켓으로 성문이나 성벽을 부순 뒤 사령부를 점령하십시오.",
-		def: "성벽이 버티는 동안 시간을 끄십시오. 성문이 뚫리면 시가지에서 막아야 합니다."
-	},
-	landing: {
-		name: "상륙전",
-		desc: "숨을 곳 없는 해변을 가로질러 돌격",
-		atk: "바다를 건너 해변의 진지를 빼앗고 내륙으로 진격하십시오.",
-		def: "적을 바다로 밀어내십시오. 해변에 있을 때가 가장 약합니다."
-	},
-	control: {
-		name: "쟁탈전",
-		desc: "세 거점을 동시에 다투는 조우전과 시가전",
-		atk: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다.",
-		def: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다."
-	},
-	ambush: {
-		name: "게릴라 매복",
-		desc: "숲에 숨어 지나가는 보급 차량을 습격",
-		atk: "보급 차량 다섯 대 중 세 대를 파괴하십시오. 로켓과 수류탄이 잘 듣습니다.",
-		def: "보급 차량 세 대를 길 끝까지 무사히 보내십시오."
-	},
-	raid: {
-		name: "야간 습격",
-		desc: "소수 정예로 어둠 속 탄약고를 노림",
-		atk: "어둠을 틈타 적 탄약고를 점령하십시오.",
-		def: "적 습격대로부터 탄약고를 지키십시오."
-	}
-};
-var GUNS = {
-	rifle: {
-		name: "소총병",
-		mag: 8,
-		gap: .36,
-		spread: .02,
-		dmg: 58,
-		reload: 1.9,
-		range: 680,
-		special: "grenade",
-		count: 3,
-		speed: 1
-	},
-	mg: {
-		name: "기관총병",
-		mag: 50,
-		gap: .095,
-		spread: .06,
-		dmg: 27,
-		reload: 3.8,
-		range: 620,
-		special: "grenade",
-		count: 1,
-		speed: .86
-	},
-	at: {
-		name: "대전차병",
-		mag: 20,
-		gap: .13,
-		spread: .055,
-		dmg: 28,
-		reload: 2,
-		range: 460,
-		special: "rocket",
-		count: 3,
-		speed: .95
-	}
-};
-var IDLE = {
-	mx: 0,
-	my: 0,
-	ax: 0,
-	ay: 0,
-	fire: false,
-	sprint: false,
-	crouch: false,
-	reload: false,
-	special: false,
-	strike: false
-};
-// src/tac/game.ts
-var CLS = [
-	"rifle",
-	"mg",
-	"at"
-];
-var CLS_NOTE = {
-	rifle: "정확한 소총, 수류탄 3발",
-	mg: "연사, 수류탄 1발",
-	at: "단기관총, 로켓 3발"
-};
-var WIN = {
-	base: [
-		"적 진지를 무너뜨렸습니다.",
-		"끝까지 진지를 지켜냈습니다.",
-		"공격이 저지됐습니다.",
-		"진지를 빼앗겼습니다."
-	],
-	control: [
-		"적을 밀어냈습니다.",
-		"적을 밀어냈습니다.",
-		"거점 싸움에서 밀렸습니다.",
-		"거점 싸움에서 밀렸습니다."
-	],
-	ambush: [
-		"보급대를 무너뜨렸습니다.",
-		"보급대를 무사히 통과시켰습니다.",
-		"보급대를 놓쳤습니다.",
-		"보급 차량을 너무 많이 잃었습니다."
-	]
-};
-/** 전투 화면. 시뮬레이션은 Session이 돌리고, 여기서는 입력을 모으고 그리기만 한다. */
-function openBattle(root, ses, b, s, close) {
-	const ground = paintGround(b), hu = ses.hu, multi = ses.multi;
-	const touch = matchMedia("(pointer: coarse)").matches;
-	const drill = ses.drill, H0 = b.humans[hu], my = H0.side, att = s.attacker === my, lead = H0.rank >= 4, K = KINDS[s.kind];
-	const hum = () => b.humans[hu], body = () => b.body(hu);
-	const el = document.createElement("section");
-	el.className = `tac${touch ? " touch" : ""}${drill ? " drill" : ""}`;
-	const tk = (i) => `<div class="tk n${s.sides[i].nation}"><b></b><span><i>${esc(s.sides[i].short)}</i> 남은 병력</span></div>`;
-	el.innerHTML = `
-    <canvas class="field" aria-label="전투 화면"></canvas>
-    <header class="tac-top">${tk(0)}<div class="mid"><time></time><div class="zs"></div></div>${tk(1)}</header>
-    ${drill ? "<div class=\"tac-coach\" role=\"status\"></div>" : ""}<p class="tac-msg" role="status"></p>
-    <canvas class="mini" width="190" aria-hidden="true"></canvas>
-    <footer class="tac-bot">
-      <div class="hp"><i></i></div>
-      <div class="gun"><strong></strong> <span class="ammo"></span><span class="sp"></span></div>
-      <div class="kd"></div>
-    </footer>
-    <div class="tac-btns"><button data-k="pause">${multi ? "메뉴" : "일시정지"}</button></div>
-    ${touch ? `<div class="pads">
-      <button data-h="sp">투척</button><button data-h="re">장전</button><button data-h="cr">숙이기</button>
-      ${lead ? "<button data-h=\"or\">분대</button><button data-h=\"st\">폭격</button>" : ""}
-    </div>` : ""}
-    <div class="tac-card" hidden></div>`;
-	root.append(el);
-	const $ = (q) => el.querySelector(q);
-	const cv = $(".field"), g = cv.getContext("2d"), mini = $(".mini");
-	const card = $(".tac-card"), msg = $(".tac-msg"), tks = el.querySelectorAll(".tk b");
-	const cam = {
-		x: body().x,
-		y: body().y,
-		z: 1,
-		shake: 0
-	};
-	let W = 0, H = 0, dpr = 1, msgT = 0, hudT = 0, crouch = false;
-	/** 지금 떠 있는 창. 살아나거나 쓰러질 때는 dead와 빈 상태만 오간다. */
-	let open = "";
-	const keys = /* @__PURE__ */ new Set();
-	const mouse = {
-		x: 0,
-		y: 0,
-		down: false
-	}, one = {
-		reload: false,
-		special: false,
-		strike: false
-	};
-	const stickL = {
-		id: -1,
-		x0: 0,
-		y0: 0,
-		x: 0,
-		y: 0
-	}, stickR = {
-		id: -1,
-		x0: 0,
-		y0: 0,
-		x: 0,
-		y: 0,
-		a: body().a
-	};
-	const size = () => {
-		W = el.clientWidth;
-		H = el.clientHeight;
-		dpr = Math.min(2, devicePixelRatio || 1);
-		cv.width = W * dpr;
-		cv.height = H * dpr;
-		cam.z = Math.max(.62, Math.min(1.5, Math.sqrt(W * H) / 860));
-	};
-	const ro = new ResizeObserver(size);
-	ro.observe(el);
-	size();
-	mouse.x = W / 2 + Math.cos(body().a) * 150;
-	mouse.y = H / 2;
-	const say = (t, sec = 3.5) => {
-		msg.textContent = t;
-		msgT = sec;
-	};
-	const classes = (note = "") => `<div class="cls">${CLS.map((c) => `<button data-cls="${c}" aria-pressed="${hum().cls === c}"><b>${GUNS[c].name}</b><span>${CLS_NOTE[c]}</span></button>`).join("")}</div>${note}`;
-	const keysHelp = touch ? "<p>왼쪽을 끌어 이동하고, 오른쪽을 끌어 조준합니다. 오른쪽을 멀리 끌면 사격합니다.</p>" : `<ul class="keys"><li><kbd>WASD</kbd> 이동</li><li><kbd>마우스</kbd> 조준, 사격</li><li><kbd>Shift</kbd> 달리기</li><li><kbd>C</kbd> 숙이기</li><li><kbd>R</kbd> 장전</li><li><kbd>G</kbd> 수류탄, 로켓</li>${lead ? "<li><kbd>F</kbd> 분대 따르기, 진격</li><li><kbd>B</kbd> 폭격 요청</li>" : ""}</ul>`;
-	const show = (k, html) => {
-		open = k;
-		card.className = `tac-card${k === "dead" ? " slim" : ""}`;
-		card.innerHTML = `<div>${html}</div>`;
-		card.hidden = false;
-	};
-	const hide = () => {
-		open = "";
-		card.hidden = true;
-	};
-	const deadCard = () => show("dead", b.tickets[my] > 0 ? `<h3>쓰러졌습니다</h3><p>잠시 뒤 다음 병사로 이어서 싸웁니다.</p>${classes()}` : "<h3>쓰러졌습니다</h3><p>예비대가 없습니다. 살아 있는 전우가 있으면 그 병사로 옮겨 싸웁니다.</p>");
-	const intro = () => {
-		if (drill) {
-			show("intro", `<h2>전투 훈련</h2><p>금색 원과 위쪽 안내를 따라 ${drill.total}단계를 익힙니다. 5분이면 끝납니다.</p>${keysHelp}<button class="go" data-k="go">훈련 시작</button>`);
-			return;
-		}
-		const me = s.sides[my], foe = s.sides[1 - my], n = (i) => b.left(i);
-		show("intro", `<h2>${esc(s.op === "quick" ? K.name : `${s.place} ${K.name}`)}</h2>
-      <p>${att ? K.atk : K.def}</p>
-      <dl><div><dt>지형</dt><dd>${TERRAIN_NAME[s.terrain]}${s.trench > .2 && s.kind !== "control" ? ", 참호" : ""}${s.night ? ", 밤" : ""}</dd></div>
-      <div><dt>아군</dt><dd>${esc(me.label)}. 병력 ${n(my)}${me.tanks ? `, 전차 ${me.tanks}대` : ""}${me.ammo < 1 ? ", 탄약 부족" : ""}</dd></div>
-      <div><dt>적군</dt><dd>${esc(foe.label)}. 병력 ${n(1 - my)}${foe.tanks ? `, 전차 ${foe.tanks}대` : ""}</dd></div></dl>
-      ${classes()}${keysHelp}<button class="go" data-k="go">${multi ? "준비 완료" : "전투 시작"}</button>`);
-	};
-	const menu = () => show("menu", `<h2>${multi ? "메뉴" : "일시정지"}</h2>${multi ? "<p>함께 하는 중이라 전투는 계속 진행됩니다.</p>" : ""}${keysHelp}<div class="row"><button class="go" data-k="go">계속하기</button><button data-k="mute">${muted ? "소리 켜기" : "소리 끄기"}</button><button data-k="quit">${drill ? "훈련 그만두기" : "전장 이탈"}</button></div>${drill || s.op === "quick" ? "" : "<p class=\"note\">이탈하면 공훈을 잃습니다.</p>"}`);
-	const resume = () => {
-		wake();
-		ses.paused = false;
-		if (body().alive) hide();
-		else deadCard();
-	};
-	const pause = () => {
-		if (open === "over" || open === "intro" || open === "menu") return;
-		ses.paused = true;
-		menu();
-	};
-	const squad = () => {
-		if (!lead) return;
-		const k = hum().order.k;
-		if (k === "follow") {
-			const a = world();
-			ses.act({
-				t: "squad",
-				order: {
-					k: "go",
-					x: a.x,
-					y: a.y
-				}
-			});
-			say("분대, 표시한 곳으로!");
-		} else if (k === "go") {
-			ses.act({
-				t: "squad",
-				order: { k: "auto" }
-			});
-			say("분대, 자유롭게 싸워라!");
-		} else {
-			ses.act({
-				t: "squad",
-				order: { k: "follow" }
-			});
-			say("분대, 나를 따르라!");
-		}
-	};
-	const world = () => touch ? {
-		x: body().x + Math.cos(stickR.a) * 250,
-		y: body().y + Math.sin(stickR.a) * 250
-	} : {
-		x: (mouse.x - W / 2) / cam.z + cam.x,
-		y: (mouse.y - H / 2) / cam.z + cam.y
-	};
-	/** 창이 떠 있으면 조작을 받지 않는다. 쓰러졌을 때는 상관없다. */
-	const blocked = () => open !== "" && open !== "dead";
-	const kd = (e) => {
-		if (e.code === "Escape" || e.code === "KeyP") {
-			if (!e.repeat) {
-				if (open === "menu") resume();
-				else pause();
-			}
-			return;
-		}
-		keys.add(e.code);
-		if (blocked()) return;
-		if (/^(Arrow|Space|Key[WASDCRGFB]$)/.test(e.code)) e.preventDefault();
-		if (e.repeat) return;
-		if (e.code === "KeyC") crouch = !crouch;
-		if (e.code === "KeyR") one.reload = true;
-		if (e.code === "KeyG") one.special = true;
-		if (e.code === "KeyB") one.strike = true;
-		if (e.code === "KeyF") squad();
-	};
-	const ku = (e) => {
-		keys.delete(e.code);
-	};
-	const blur = () => {
-		keys.clear();
-		mouse.down = false;
-		stickL.id = stickR.id = -1;
-		if (!multi) pause();
-	};
-	const release = (e) => {
-		if (e.pointerType === "mouse") {
-			if (e.type === "pointercancel" || !(e.buttons & 1)) mouse.down = false;
-			return;
-		}
-		for (const st of [stickL, stickR]) if (st.id === e.pointerId) st.id = -1;
-	};
-	addEventListener("keydown", kd);
-	addEventListener("keyup", ku);
-	addEventListener("blur", blur);
-	addEventListener("pointerup", release);
-	addEventListener("pointercancel", release);
-	const at = (e) => {
-		const r = cv.getBoundingClientRect();
-		return [e.clientX - r.left, e.clientY - r.top];
-	};
-	cv.addEventListener("pointerdown", (e) => {
-		const [x, y] = at(e);
-		try {
-			cv.setPointerCapture(e.pointerId);
-		} catch {}
-		if (e.pointerType === "mouse") {
-			mouse.x = x;
-			mouse.y = y;
-			if (e.button === 2) one.special = true;
-			else if (e.button === 0) mouse.down = true;
-			return;
-		}
-		const st = x < W / 2 ? stickL : stickR;
-		if (st.id < 0) Object.assign(st, {
-			id: e.pointerId,
-			x0: x,
-			y0: y,
-			x,
-			y
-		});
-	});
-	const move = (e) => {
-		const [x, y] = at(e);
-		if (e.pointerType === "mouse") {
-			mouse.x = x;
-			mouse.y = y;
-			if (!(e.buttons & 1)) mouse.down = false;
-			else if (e.target === cv) mouse.down = true;
-			return;
-		}
-		for (const st of [stickL, stickR]) if (st.id === e.pointerId) {
-			st.x = x;
-			st.y = y;
-		}
-		if (stickR.id === e.pointerId && Math.hypot(x - stickR.x0, y - stickR.y0) > 8) stickR.a = Math.atan2(y - stickR.y0, x - stickR.x0);
-	};
-	addEventListener("pointermove", move);
-	cv.addEventListener("contextmenu", (e) => e.preventDefault());
-	el.addEventListener("click", (e) => {
-		const t = e.target.closest("button");
-		if (!t) return;
-		const { k, h, cls } = t.dataset;
-		if (cls) {
-			ses.act({
-				t: "cls",
-				cls
-			});
-			for (const q of t.parentElement.children) q.setAttribute("aria-pressed", String(q === t));
-		}
-		if (k === "go") resume();
-		if (k === "pause") pause();
-		if (k === "mute") {
-			setMuted(!muted);
-			menu();
-		}
-		if (k === "quit") ses.act({ t: "quit" });
-		if (k === "done") {
-			destroy();
-			close(t.dataset.to);
-			return;
-		}
-		if (h === "sp") one.special = true;
-		if (h === "re") one.reload = true;
-		if (h === "cr") {
-			crouch = !crouch;
-			t.setAttribute("aria-pressed", String(crouch));
-		}
-		if (h === "or") squad();
-		if (h === "st") one.strike = true;
-		t.blur();
-	});
-	const destroy = () => {
-		ro.disconnect();
-		el.remove();
-		removeEventListener("keydown", kd);
-		removeEventListener("keyup", ku);
-		removeEventListener("blur", blur);
-		removeEventListener("pointerup", release);
-		removeEventListener("pointercancel", release);
-		removeEventListener("pointermove", move);
-	};
-	const over = (r) => {
-		if (open === "over") return;
-		const h = hum(), won = !r.quit && r.winner === my, t = WIN[s.kind] ?? WIN.base;
-		const left = h.quit || r.quit && !r.humans.some((x) => x.pid === ses.me && !x.quit);
-		hud();
-		if (drill) {
-			show("over", won ? `<h2>훈련 완료</h2><p>이제 전장에 나갈 준비가 됐습니다. 지휘 훈련에서는 지도에서 사단을 움직이는 법을 배웁니다.</p><div class="row"><button class="go" data-k="done" data-to="lesson">지휘 훈련으로</button><button data-k="done">첫 화면으로</button></div>` : "<h2>훈련 중단</h2><p>훈련 탭에서 언제든 다시 시작할 수 있습니다.</p><button class=\"go\" data-k=\"done\">첫 화면으로</button>");
-			return;
-		}
-		show("over", `<h2>${won ? "승리" : left ? "전장 이탈" : "패배"}</h2>
-      <p>${left && !won ? "부대를 두고 전장을 떠났습니다." : t[(won ? 0 : 2) + (att ? 0 : 1)]}</p>
-      <dl><div><dt>사살</dt><dd>${h.kills}</dd></div><div><dt>전사</dt><dd>${h.deaths}</dd></div><div><dt>아군 손실</dt><dd>${r.losses[my]}</dd></div><div><dt>적 손실</dt><dd>${r.losses[1 - my]}</dd></div></dl>
-      ${b.humans.length > 1 ? `<table><thead><tr><th>이름</th><th>사살</th><th>전사</th></tr></thead><tbody>${b.humans.slice().sort((x, y) => y.kills - x.kills).map((x) => `<tr class="n${s.sides[x.side].nation}"><td>${esc(x.name)}</td><td>${x.kills}</td><td>${x.deaths}</td></tr>`).join("")}</tbody></table>` : ""}
-      <button class="go" data-k="done">${s.op === "quick" ? "돌아가기" : "전선으로 돌아가기"}</button>`);
-	};
-	const stick = (st) => {
-		const dx = st.x - st.x0, dy = st.y - st.y0, d = Math.hypot(dx, dy);
-		return st.id < 0 || d < 8 ? [
-			0,
-			0,
-			0
-		] : [
-			dx / Math.max(d, 52),
-			dy / Math.max(d, 52),
-			d
-		];
-	};
-	let wasAlive = true;
-	const frame = (dt) => {
-		const p = body();
-		if (!p) return;
-		const a = world(), [lx, ly, ld] = stick(stickL), [, , rd] = stick(stickR);
-		const on = (...c) => c.some((k) => keys.has(k)) ? 1 : 0;
-		const inp = blocked() ? {
-			...IDLE,
-			ax: a.x,
-			ay: a.y
-		} : {
-			mx: on("KeyD", "ArrowRight") - on("KeyA", "ArrowLeft") + lx,
-			my: on("KeyS", "ArrowDown") - on("KeyW", "ArrowUp") + ly,
-			ax: a.x,
-			ay: a.y,
-			fire: mouse.down || on("Space") > 0 || rd > 42,
-			sprint: on("ShiftLeft", "ShiftRight") > 0 || ld > 85 && rd < 8,
-			crouch,
-			...one
-		};
-		one.reload = one.special = one.strike = false;
-		if (open !== "over") ses.input(inp);
-		for (const e of b.events) {
-			const mine = e.hu === hu;
-			if (e.hu !== void 0 && !mine && e.k !== "shot") continue;
-			play(e, p.x, p.y, hu);
-			if (e.k === "boom") cam.shake = Math.min(12, cam.shake + 500 / (60 + Math.hypot(e.x - p.x, e.y - p.y)));
-			if (e.k === "cap" && e.msg) say(e.msg[my], 4.5);
-			if (e.k === "kill") say("적을 쓰러뜨렸습니다", 1.2);
-		}
-		b.events.length = 0;
-		if (!(ses.paused && !multi)) {
-			const lx2 = touch ? Math.cos(stickR.a) * 70 : (mouse.x - W / 2) * .28, ly2 = touch ? Math.sin(stickR.a) * 60 : (mouse.y - H / 2) * .28;
-			if (p.alive) {
-				const k = Math.min(1, dt * 7);
-				cam.x += (p.x + lx2 - cam.x) * k;
-				cam.y += (p.y + ly2 - cam.y) * k;
-			}
-			cam.shake *= Math.exp(-dt * 7);
-		}
-		const hw = W / 2 / cam.z - 50, hh = H / 2 / cam.z - 90;
-		cam.x = hw * 2 > b.f.w ? b.f.w / 2 : Math.max(hw, Math.min(b.f.w - hw, cam.x));
-		cam.y = hh * 2 > b.f.h ? b.f.h / 2 : Math.max(hh, Math.min(b.f.h - hh, cam.y));
-		if (p.alive !== wasAlive) {
-			wasAlive = p.alive;
-			if (!p.alive && open === "") deadCard();
-			else if (p.alive && open === "dead") hide();
-		}
-		if (ses.wait > 0 && open === "") say(`${Math.ceil(ses.wait)}초 뒤 시작합니다`, .3);
-		if (msgT > 0 && (msgT -= dt) <= 0) msg.textContent = "";
-		draw(g, b, ground, cam, W, H, dpr, touch ? null : mouse, hu);
-		if (touch && !blocked()) {
-			for (const st of [stickL, stickR]) if (st.id >= 0) {
-				const [dx, dy] = stick(st);
-				g.fillStyle = "rgba(255,246,214,.16)";
-				g.beginPath();
-				g.arc(st.x0, st.y0, 52, 0, 7);
-				g.fill();
-				g.fillStyle = "rgba(255,246,214,.5)";
-				g.beginPath();
-				g.arc(st.x0 + dx * 52, st.y0 + dy * 52, 22, 0, 7);
-				g.fill();
-			}
-		}
-		if ((hudT -= dt) <= 0) {
-			hudT = .1;
-			hud();
-		}
-	};
-	const chips = () => {
-		if (s.kind === "ambush") return `<span class="on">차량 파괴 ${b.trucks[0]}/3</span><span>통과 ${b.trucks[1]}/3</span>`;
-		const wall = s.kind === "siege" && !b.breached && b.zone > 0;
-		return b.f.zones.map((z, i) => {
-			const on = s.kind === "control" || i === b.zone, pct = on && z.prog > 0 ? ` ${Math.round(z.prog * 100)}%` : "";
-			return `<span class="${z.owner === -1 ? "" : `n${s.sides[z.owner].nation}`}${on && s.kind !== "control" ? " on" : ""}">${i === b.zone && wall ? "성문 부수기" : z.name + pct}</span>`;
-		}).join("");
-	};
-	const hud = () => {
-		if (drill) {
-			const q = drill.step, h = `<b>${Math.min(drill.total, Math.max(0, drill.i) + 1)}/${drill.total} ${q.title}</b><span>${touch ? q.touch : q.pc}</span>`, c = $(".tac-coach");
-			if (c.innerHTML !== h) c.innerHTML = h;
-		}
-		const h = hum(), p = body(), gn = GUNS[p.cls], t = Math.max(0, Math.ceil(b.time));
-		tks[0].textContent = String(b.left(0));
-		tks[1].textContent = String(b.left(1));
-		$("time").textContent = b.time > 0 ? `${t / 60 | 0}:${String(t % 60).padStart(2, "0")}` : s.kind === "control" ? "0:00" : "연장전";
-		const z = chips(), zs = $(".zs");
-		if (zs.innerHTML !== z) zs.innerHTML = z;
-		$(".hp i").style.width = `${Math.max(0, p.alive ? p.hp : 0)}%`;
-		$(".gun strong").textContent = gn.name;
-		$(".ammo").textContent = p.reload > 0 ? "장전 중" : `${p.mag} / ${gn.mag}`;
-		$(".sp").textContent = ` ${gn.special === "rocket" ? "로켓" : "수류탄"} ${p.special}${lead ? ` · 폭격 ${b.strikes[my]}` : ""}`;
-		$(".kd").textContent = `사살 ${h.kills}${h.deaths ? ` · 전사 ${h.deaths}` : ""}${crouch ? " · 숙임" : ""}`;
-		minimap(mini, b, hu);
-	};
-	intro();
-	hud();
-	return {
-		frame,
-		over,
-		say,
-		destroy,
-		battle: b
-	};
-}
-// src/sim/bridge.ts
-/** 이 사람이 지금 들어갈 수 있는 전투 */
-function joinable(S, p) {
-	if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
-	return battleOf(S, p.div) ?? null;
-}
-var OPS = {
-	raid: {
-		name: "야간 습격",
-		gain: "이기면 적의 조직력과 참호를 깎습니다."
-	},
-	ambush: {
-		name: "보급대 매복",
-		gain: "이기면 적 사단의 보급이 36시간 끊깁니다."
-	},
-	escort: {
-		name: "보급대 호위",
-		gain: "이기면 우리 사단의 조직력과 병력이 회복됩니다."
-	}
-};
-/** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
-function raidTargets(S, M, p) {
-	const d = S.divs[p.div];
-	if (!d?.alive || S.hour < p.raidAt || battleOf(S, d.id)) return [];
-	return M.provs[d.loc].adj.filter((n) => !M.provs[n].sea.includes(d.loc) && enemiesAt(S, n, p.side).length);
-}
-/** 지형과 준비 상태로 전투 종류가 정해진다. */
-function kindOf(S, M, b) {
-	const p = M.provs[b.prov], dig = Math.max(0, ...b.def.map((i) => S.divs[i].dig));
-	if (b.atk.every((i) => p.sea.includes(S.divs[i].loc))) return "landing";
-	if (p.capital || p.vp && dig > .45) return "siege";
-	if (p.vp || dig < .22) return "control";
-	return "assault";
-}
-function sideSetup(S, ds, side) {
-	const n = Math.max(1, ds.length);
-	const sum = (f) => ds.reduce((a, d) => a + f(d), 0);
-	const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
-	const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n;
-	return {
-		label: ds.map(divLabel).join(", ") || "수비대",
-		nation: side,
-		short: short(S, side),
-		tickets: Math.round(18 + Math.min(200, men) * .16 + org * .1),
-		skill: Math.min(1, .2 + org / 190 + cmd * .25),
-		tanks: Math.min(2, Math.round(tanks / 20)),
-		strikes: Math.min(1, S.sides[side].air),
-		ammo: ds.every((d) => d.supplied) ? 1 : .5,
-		bot: botLevel(S, side)
-	};
-}
-/** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
-function shape(t) {
-	const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
-	if (t.kind === "raid") {
-		Object.assign(a, {
-			tickets: 12,
-			tanks: 0,
-			strikes: 0
-		});
-		Object.assign(d, {
-			tickets: 9,
-			tanks: 0,
-			strikes: 0
-		});
-		t.night = true;
-	}
-	if (t.kind === "ambush") {
-		Object.assign(a, {
-			tickets: 10,
-			tanks: 0,
-			strikes: 0
-		});
-		Object.assign(d, {
-			tickets: 16,
-			tanks: 0,
-			strikes: 0
-		});
-		if (t.terrain === "city") t.terrain = "forest";
-		t.trench = 0;
-	}
-	if (t.kind === "landing") {
-		a.tanks = 0;
-		d.tanks = Math.min(1, d.tanks);
-		a.tickets = Math.round(a.tickets * 1.15);
-		t.trench = Math.max(.5, t.trench);
-	}
-	if (t.kind === "siege") {
-		a.tickets = Math.round(a.tickets * 1.15);
-		a.tanks = Math.max(1, a.tanks);
-		d.tanks = Math.min(1, d.tanks);
-	}
-	return t;
-}
-/** 전략 지도의 상태(사기, 참호, 전차, 보급, 지형)를 그대로 전투 조건으로 옮긴다. */
-function battleSetup(S, M, b) {
-	return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, "battle");
-}
-function opSetup(S, M, p, prov, op) {
-	const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
-	return op === "escort" ? make(S, M, S.divs[p.div].loc, "ambush", foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
-}
-function make(S, M, prov, kind, atk, def, op) {
-	const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
-	const attacker = A[0].side < D[0].side ? 0 : 1;
-	const a = sideSetup(S, A, A[0].side), d = sideSetup(S, D, D[0].side);
-	return shape({
-		kind,
-		seed: S.seed * 31 + S.hour * 977 + prov | 0,
-		terrain: M.provs[prov].terrain,
-		place: M.provs[prov].name,
-		prov,
-		attacker,
-		sides: attacker ? [d, a] : [a, d],
-		trench: Math.max(0, ...D.map((x) => x.dig)),
-		night: false,
-		atk,
-		def,
-		op
-	});
-}
-/** 전략 없이 바로 한 판 */
-function quickSetup(kind, terrain, attacker, seed, bots = [1, 1]) {
-	const side = (i) => ({
-		label: i ? "카르덴 부대" : "벨로아 부대",
-		nation: i,
-		short: i ? "카르덴" : "벨로아",
-		tickets: 46,
-		skill: .65,
-		tanks: 1,
-		strikes: 1,
-		ammo: 1,
-		bot: bots[i]
-	});
-	return shape({
-		kind,
-		seed,
-		terrain,
-		place: KINDS[kind].name,
-		prov: -1,
-		attacker,
-		sides: [side(0), side(1)],
-		trench: kind === "control" ? 0 : .5,
-		night: false,
-		atk: [],
-		def: [],
-		op: "quick"
-	});
-}
-/** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
-var tankOk = (kind, attacker, side) => kind !== "raid" && kind !== "ambush" && !(kind === "landing" && side === attacker);
-function baseQuick(kind, attacker) {
-	return {
-		time: TIME[kind],
-		sides: quickSetup(kind, "plain", attacker, 1).sides.map((s) => ({
-			tickets: s.tickets,
-			tanks: s.tanks,
-			strikes: s.strikes,
-			skill: 1
-		}))
-	};
-}
-function cleanQuick(x, kind, attacker) {
-	const b = baseQuick(kind, attacker), o = x ?? {};
-	const num = (v, lo, hi, or) => typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or;
-	return {
-		time: num(o.time, 90, 600, b.time),
-		sides: b.sides.map((d, i) => {
-			const q = (Array.isArray(o.sides) ? o.sides[i] : null) ?? {};
-			return {
-				tickets: num(q.tickets, 0, 150, d.tickets),
-				tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0,
-				strikes: num(q.strikes, 0, 5, d.strikes),
-				skill: num(q.skill, 0, 2, 1)
-			};
-		})
-	};
-}
-function withQuick(t, q) {
-	if (!q) return t;
-	t.time = q.time;
-	t.sides.forEach((s, i) => {
-		const r = q.sides[i];
-		Object.assign(s, {
-			tickets: r.tickets,
-			tanks: r.tanks,
-			strikes: r.strikes,
-			skill: [
-				.4,
-				.65,
-				.9
-			][r.skill]
-		});
-	});
-	return t;
-}
-var tacSideOf = (t, S, nation) => S.team[t.sides[0].nation] === S.team[nation] ? 0 : S.team[t.sides[1].nation] === S.team[nation] ? 1 : -1;
-/** 전투 결과를 전선에 반영한다. 진 쪽은 사기가 크게 꺾이고, 수비 쪽이 무너지면 바로 물러난다. */
-function applyResult(S, M, t, r) {
-	const out = /* @__PURE__ */ new Map(), common = [];
-	const A = t.atk.map((i) => S.divs[i]), D = t.def.map((i) => S.divs[i]);
-	const attackWon = r.winner === t.attacker, W = attackWon ? A : D, L = attackWon ? D : A;
-	const lost = (ds) => r.losses[ds === A ? t.attacker : 1 - t.attacker];
-	const hit = (ds, org) => ds.forEach((d) => {
-		d.org = Math.max(0, d.org - org / Math.sqrt(ds.length));
-		d.men = Math.max(3, d.men - lost(ds) * .16 / ds.length);
-		d.lastFight = S.hour;
-	});
-	const names = (ds) => `${short(S, ds[0].side)} ${ds.map(divLabel).join(", ")}`;
-	if (t.op === "battle") {
-		const wl = r.quit ? 20 : 30;
-		hit(L, wl);
-		hit(W, 7);
-		common.push(`${names(L)}의 조직력이 ${Math.round(wl / Math.sqrt(L.length))} 떨어졌습니다.`);
-		for (const d of L) {
-			if (!d.alive || d.org >= 18) continue;
-			const nm = `${short(S, d.side)} ${josa(divLabel(d), "이")}`;
-			if (L === D) {
-				retreat(S, M, d, {
-					prov: t.prov,
-					atk: t.atk
-				});
-				common.push(d.alive ? `${nm} ${M.provs[t.prov].name}에서 물러났습니다.` : `${nm} 항복했습니다.`);
-			} else {
-				d.moveTo = -1;
-				d.path = [];
-				d.prog = 0;
-				common.push(`${nm} 공격을 포기했습니다.`);
-			}
-		}
-		S.battles = S.battles.filter((x) => x.atk.some((i) => S.divs[i].alive && S.divs[i].moveTo === x.prov) && x.def.some((i) => S.divs[i].alive && S.divs[i].loc === x.prov));
-	} else if (t.op === "raid") {
-		hit(L, 13);
-		hit(W, 3);
-		if (attackWon) for (const d of D) d.dig = Math.max(0, d.dig - .4);
-		common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? " 참호도 무너졌습니다." : ""}`);
-	} else if (attackWon) {
-		for (const d of D) {
-			d.cutUntil = S.hour + (t.op === "escort" ? 24 : 36);
-			d.men = Math.max(3, d.men - 4);
-		}
-		common.push(`${names(D)}의 보급이 ${t.op === "escort" ? 24 : 36}시간 끊깁니다.`);
-	} else if (t.op === "escort") {
-		for (const d of D) {
-			d.org = Math.min(100, d.org + 18);
-			d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8));
-		}
-		common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
-	} else {
-		hit(A, 8);
-		common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`);
-	}
-	const small = t.op !== "battle";
-	for (const h of r.humans) {
-		const p = S.players.find((q) => q.id === h.pid);
-		if (!p) continue;
-		p.kills += h.kills;
-		p.deaths += h.deaths;
-		p.battles++;
-		if (h.won) p.wins++;
-		if (small) p.raidAt = S.hour + 18;
-		else p.battleAt = S.hour + 10;
-		const merit = h.kills * 2 + h.captures * 8 + (h.won ? small ? 14 : 25 : 3) - (h.quit ? 10 : 0);
-		addMerit(S, p, merit);
-		const sign = `${merit >= 0 ? "+" : ""}${merit}`, lines = [...common, `공훈 ${sign}`];
-		if (h.won && small && rand(S) < .35 && S.sides[p.side].air < airMax(S, p.side)) {
-			S.sides[p.side].air++;
-			lines.push("적 포대 위치를 알아내 폭격 기회를 얻었습니다.");
-		}
-		const res = h.won ? "승리" : h.quit ? "이탈" : "패배";
-		log$1(S, {
-			kind: "career",
-			side: p.side,
-			to: p.id,
-			prov: t.prov,
-			text: `${t.place} ${KINDS[t.kind].name} ${res}. 사살 ${h.kills}, 공훈 ${sign}.`
-		});
-		out.set(h.pid, {
-			title: h.won ? "승리" : h.quit ? "전장 이탈" : "패배",
-			lines
-		});
-	}
-	return out;
-}
-/** 전투에서 병사를 이끄는 계급. 장교는 늘 분대를 지휘한다. */
-var battleRank = (S, p) => playerLevel(S, p) === "soldier" ? p.rank : 5;
-// src/ui/worldEdit.ts
-/** 나라 구성 단추 하나를 누른 결과. 글이면 안 되는 까닭이다. */
-function editWorld(c, M, v) {
-	const w = structuredClone(c.world ?? M.world ?? blankWorld(2)), cs = citiesOf(M.provs), n = w.cap.length, [k, a] = v.split(/[:=]/), x = Number(a);
-	const far = (i, j) => Math.hypot(cs[i].x - cs[j].x, cs[i].y - cs[j].y), held = (s) => w.own.flatMap((o, i) => o === s ? [i] : []);
-	const close = (i, js) => js.slice().sort((p, q) => far(i, p) - far(i, q))[0];
-	/** 도시를 넘긴다. 수도였으면 남은 도시로 옮긴다. */
-	const give = (i, to) => {
-		const from = w.own[i], rest = held(from).filter((q) => q !== i);
-		w.own[i] = to;
-		if (w.cap[from] === i && rest.length) w.cap[from] = close(i, rest);
-	};
-	if (k === "n" && x > 0) {
-		if (n >= 6) return `나라는 6개까지 만들 수 있습니다.`;
-		const big = w.cap.map((_, i) => i).sort((p, q) => held(q).length - held(p).length)[0], mine = held(big).filter((i) => i !== w.cap[big]);
-		if (!mine.length) return "나눠 줄 도시가 없습니다.";
-		const i = mine.sort((p, q) => far(q, w.cap[big]) - far(p, w.cap[big]))[0];
-		give(i, n);
-		w.cap.push(i);
-		w.team.push(-1);
-	} else if (k === "n") {
-		if (n <= 2) return "나라는 둘 이상이어야 합니다.";
-		const keep = w.own.flatMap((o, i) => o === n - 1 ? [] : [i]);
-		for (const i of held(n - 1)) w.own[i] = w.own[close(i, keep)];
-		w.cap.pop();
-		w.team.pop();
-		if (w.ally > n - 1) {
-			w.ally = n - 1;
-			w.team = w.team.map((t) => t >= w.ally ? -1 : t);
-		}
-	} else if (k === "put") {
-		const [city, to] = a.split(".").map(Number);
-		if (!(city >= 0 && city < cs.length && to >= 0 && to < n)) return "";
-		if (w.own[city] === to) w.cap[to] = city;
-		else if (held(w.own[city]).length < 2) return "그 나라의 마지막 도시입니다. 없애려면 나라 수를 줄이십시오.";
-		else give(city, to);
-	} else if (k === "even") Object.assign(w, splitCities(cs, n));
-	else if (k === "random") Object.assign(w, splitCities(cs, n, { rng: Math.random() * 1e9 | 0 }));
-	else if (k === "ally") {
-		if (x && n < 3) return "동맹전은 나라가 셋 이상이어야 합니다.";
-		w.ally = x ? 2 : 0;
-		w.team = w.cap.map((_, i) => x ? i % 2 : -1);
-	} else if (k === "add") {
-		if (w.ally < n) w.ally++;
-	} else if (k === "del") {
-		if (w.ally > 2) {
-			w.ally--;
-			w.team = w.team.map((t) => t === x ? -1 : t > x ? t - 1 : t);
-		}
-	} else if (k === "join") {
-		const [to, who] = a.split(".").map(Number);
-		if (!(who >= 0 && who < n && to >= 0 && to < w.ally)) return "";
-		w.team[who] = w.team[who] === to ? -1 : to;
-	}
-	if (w.ally && new Set(teamsOf(w)).size < 2) return k === "n" ? {
-		...w,
-		ally: 0,
-		team: w.cap.map(() => -1)
-	} : "모두 한편이면 싸울 상대가 없습니다.";
-	return fitWorld(w, M.provs);
-}
-/** 지도가 바뀌었으면 그 지도에 맞게 구성을 고친다. 도시 수가 같아도 지도가 다르면 새로 나눈다. */
-function refit(c, moved) {
-	const natural = blankWorld(makeMap(c.seed, c.shape).provs.reduce((a, p) => Math.max(a, p.home + 1), 2));
-	const w = !c.world || moved && c.world.cap.length === 2 ? natural : c.world;
-	c.world = makeMap(c.seed, c.shape, moved ? {
-		...w,
-		own: []
-	} : w).world;
-}
-// src/ui/rulesEdit.ts
-/** 세부 설정에서 보고 있는 나라 */
-var view = { tab: 0 };
-/** 보병과 기갑 편제를 한꺼번에 바꾼다. 사단 수는 그대로 둔다. */
-var preset = (army, t) => {
-	const arm = army.filter(isArmor).reduce((a, u) => a + u.n, 0), all = army.reduce((a, u) => a + u.n, 0);
-	return [{
-		...t[0],
-		n: all - arm
-	}, {
-		...t[1],
-		n: arm
-	}];
-};
-var isPreset = (army, t) => JSON.stringify(preset(army, t)) === JSON.stringify(army);
-/** 단추 하나를 누른 결과. 화면만 바뀌면 null */
-function editRules(c, v, saved) {
-	if (v === "off") return { rules: null };
-	if (v === "on") return { rules: c.rules ?? cleanRules(saved ?? baseRules(c.mode, c.world), c.mode, c.world) };
-	if (v.startsWith("tab=")) {
-		view.tab = Number(v.slice(4));
-		return null;
-	}
-	if (!c.rules) return null;
-	const R = structuredClone(c.rules), [path, arg] = v.split(/[:=]/), by = Number(arg);
-	if (path === "days") R.days += by;
-	else {
-		const [i, k, u, f] = path.split("."), n = R.nations[Number(i)], t = n?.army[Number(u)];
-		if (!n) return null;
-		if (k === "same") R.nations = R.nations.map(() => structuredClone(n));
-		else if (k === "preset") n.army = preset(n.army, PRESETS.find((p) => p.id === arg)?.tpl ?? BASE);
-		else if (k === "add") {
-			if (n.army.length < 5) n.army.push({
-				inf: 4,
-				arm: 2,
-				art: 2,
-				n: 1
-			});
-		} else if (k === "del") {
-			if (n.army.length > 1) n.army.splice(Number(u), 1);
-		} else if (k === "u" && t) t[f] += by;
-		else if (k === "stock" || k === "staff") n[k] = by;
-		else if (k === "prod" || k === "air") n[k] += by;
-	}
-	return { rules: cleanRules(R, c.mode, c.world) };
-}
-function editQuick(c, v) {
-	if (v === "off") return { qrules: null };
-	const R = structuredClone(c.qrules ?? baseQuick(c.tac, c.attacker)), [path, arg] = v.split(/[:=]/), by = Number(arg);
-	const [i, k] = path.split("."), s = R.sides[Number(i)];
-	if (path === "time") R.time += by;
-	else if (s && k === "skill") s.skill = by;
-	else if (s && (k === "tickets" || k === "tanks" || k === "strikes")) s[k] += by;
-	return { qrules: cleanQuick(R, c.tac, c.attacker) };
-}
-/** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. */
-function settle(c, change) {
-	const m = modeOf(c.mode);
-	if (!m.shapes.includes(c.shape)) {
-		c.shape = m.shapes[0];
-		change = {
-			...change,
-			shape: c.shape
-		};
-	}
-	if (c.mode !== "custom") c.world = null;
-	else if (!c.world || change.shape || change.seed !== void 0) refit(c, !change.world);
-	if (c.rules) c.rules = change.mode ? baseRules(c.mode, c.world) : cleanRules(c.rules, c.mode, c.world);
-	if (c.qrules) c.qrules = change.tac ? baseQuick(c.tac, c.attacker) : cleanQuick(c.qrules, c.tac, c.attacker);
 }
 /** 지형에 맞는 전장을 만든다. 공격 쪽에서 볼 때 거점 세 개가 차례로 놓인다. */
 function makeField(t) {
@@ -11035,8 +10252,135 @@ function route(g, ax, ay, bx, by) {
 	}
 	return out;
 }
+// src/tac/types.ts
+/** 제한 시간(초) */
+var TIME = {
+	raid: 150,
+	ambush: 200,
+	control: 240,
+	siege: 230,
+	landing: 220,
+	assault: 200
+};
+var KINDS = {
+	assault: {
+		name: "진지전",
+		desc: "거점 세 곳을 차례로 뚫는 정면 공격",
+		atk: "거점 세 곳을 앞에서부터 차례로 점령하십시오.",
+		def: "시간이 다 될 때까지 거점을 지키십시오."
+	},
+	siege: {
+		name: "공성전",
+		desc: "폭발물로 성벽을 부수고 안으로 돌입",
+		atk: "바깥 진지를 빼앗고, 수류탄과 로켓으로 성문이나 성벽을 부순 뒤 사령부를 점령하십시오.",
+		def: "성벽이 버티는 동안 시간을 끄십시오. 성문이 뚫리면 시가지에서 막아야 합니다."
+	},
+	landing: {
+		name: "상륙전",
+		desc: "숨을 곳 없는 해변을 가로질러 돌격",
+		atk: "바다를 건너 해변의 진지를 빼앗고 내륙으로 진격하십시오.",
+		def: "적을 바다로 밀어내십시오. 해변에 있을 때가 가장 약합니다."
+	},
+	control: {
+		name: "쟁탈전",
+		desc: "세 거점을 동시에 다투는 조우전과 시가전",
+		atk: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다.",
+		def: "더 많은 거점을 차지하십시오. 거점이 적은 쪽은 병력이 계속 줄어듭니다."
+	},
+	ambush: {
+		name: "게릴라 매복",
+		desc: "숲에 숨어 지나가는 보급 차량을 습격",
+		atk: "보급 차량 다섯 대 중 세 대를 파괴하십시오. 로켓과 수류탄이 잘 듣습니다.",
+		def: "보급 차량 세 대를 길 끝까지 무사히 보내십시오."
+	},
+	raid: {
+		name: "야간 습격",
+		desc: "소수 정예로 어둠 속 탄약고를 노림",
+		atk: "어둠을 틈타 적 탄약고를 점령하십시오.",
+		def: "적 습격대로부터 탄약고를 지키십시오."
+	}
+};
+var CLASSES = [
+	"rifle",
+	"mg",
+	"at",
+	"mortar"
+];
+var GUNS = {
+	rifle: {
+		name: "소총병",
+		mag: 8,
+		gap: .36,
+		spread: .02,
+		dmg: 58,
+		reload: 1.9,
+		range: 680,
+		special: "grenade",
+		count: 3,
+		speed: 1
+	},
+	mg: {
+		name: "기관총병",
+		mag: 50,
+		gap: .095,
+		spread: .06,
+		dmg: 27,
+		reload: 3.8,
+		range: 620,
+		special: "grenade",
+		count: 1,
+		speed: .86
+	},
+	at: {
+		name: "대전차병",
+		mag: 20,
+		gap: .13,
+		spread: .055,
+		dmg: 28,
+		reload: 2,
+		range: 460,
+		special: "rocket",
+		count: 3,
+		speed: .95
+	},
+	mortar: {
+		name: "박격포병",
+		mag: 8,
+		gap: .22,
+		spread: .05,
+		dmg: 34,
+		reload: 1.6,
+		range: 400,
+		special: "mortar",
+		count: 6,
+		speed: .9
+	}
+};
+/** 박격포가 닿는 가장 가까운 곳과 먼 곳. 바로 앞에는 못 쏜다. */
+var LOB = [130, 640];
+var IDLE = {
+	mx: 0,
+	my: 0,
+	ax: 0,
+	ay: 0,
+	fire: false,
+	sprint: false,
+	crouch: false,
+	reload: false,
+	special: false,
+	strike: false,
+	shell: false
+};
 // src/tac/sim.ts
 var SPEED = 92, UNIT_R = 9;
+/** 박격포로 겨눈 자리. 너무 가깝거나 멀면 닿는 곳으로 옮긴다. */
+function lobAt(u, x, y) {
+	const d = Math.hypot(x - u.x, y - u.y) || 1, k = Math.max(LOB[0], Math.min(LOB[1], d)) / d;
+	return {
+		x: u.x + (x - u.x) * k,
+		y: u.y + (y - u.y) * k
+	};
+}
 var ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 /** 선분이 사각형에 처음 닿는 비율(0~1). 닿지 않으면 -1 */
 function segRect(ax, ay, bx, by, x, y, w, h) {
@@ -11098,6 +10442,8 @@ var Battle = class {
 	tickets;
 	losses = [0, 0];
 	strikes;
+	shells;
+	/** 다음 포격까지 남은 시간 */ shellCd = [0, 0];
 	time;
 	t = 0;
 	zone = 0;
@@ -11118,12 +10464,13 @@ var Battle = class {
 		this.tg = makeGrid(this.f, 32);
 		this.tickets = [s.sides[0].tickets, s.sides[1].tickets];
 		this.strikes = [s.sides[0].strikes, s.sides[1].strikes];
+		this.shells = [s.sides[0].shells ?? 0, s.sides[1].shells ?? 0];
 		this.time = s.time ?? TIME[K];
 		for (const side of [0, 1]) {
-			const def = side !== s.attacker;
-			const per = K === "raid" || K === "ambush" && !def ? 5 : 6, squads = K === "raid" || K === "ambush" ? 2 : 3;
+			const def = side !== s.attacker, small = K === "raid" || K === "ambush" && !def;
+			const per = small ? 5 : 6, squads = K === "raid" || K === "ambush" ? 2 : 3;
 			for (let q = 0; q < squads; q++) for (let k = 0; k < per; k++) {
-				const u = this.blank(side, q, k === 1 ? "mg" : k === 2 || k === 3 && K !== "ambush" && (q === 1 || K === "siege" && !def) ? "at" : "rifle");
+				const u = this.blank(side, q, k === 1 ? "mg" : k === 2 || k === 3 && K !== "ambush" && (q === 1 || K === "siege" && !def) ? "at" : k === 4 && q === 1 && !small ? "mortar" : "rifle");
 				this.units.push(u);
 				this.place(u, def && K !== "control");
 			}
@@ -11278,6 +10625,7 @@ var Battle = class {
 			lastShot: -9,
 			seen: side ? [0, 1e9] : [1e9, 0],
 			step: 0,
+			supply: 0,
 			target: -1,
 			tTank: false,
 			react: 0,
@@ -11357,6 +10705,7 @@ var Battle = class {
 		this.t += dt;
 		if (!this.drill) this.time -= dt;
 		for (const h of this.humans) h.hit = Math.max(0, h.hit - dt);
+		this.shellCd = [Math.max(0, this.shellCd[0] - dt), Math.max(0, this.shellCd[1] - dt)];
 		for (const u of this.units) {
 			if (!u.alive) {
 				this.reviveLater(u, dt);
@@ -11368,10 +10717,14 @@ var Battle = class {
 			u.heat = Math.max(0, u.heat - dt * 1.6);
 			if (u.reload > 0 && (u.reload -= dt) <= 0) u.mag = GUNS[u.cls].mag;
 			if (this.t - u.lastHurt > 5) u.hp = Math.min(100, u.hp + dt * 14);
+			if (u.cls === "mortar" && u.special < GUNS.mortar.count && (u.supply += dt) > 9) {
+				u.supply = 0;
+				u.special++;
+			}
 			const h = this.hum(u);
 			if (h) {
 				this.drive(u, h, dt);
-				h.inp.reload = h.inp.special = h.inp.strike = false;
+				h.inp.reload = h.inp.special = h.inp.strike = h.inp.shell = false;
 			} else this.bot(u, dt);
 			this.move(u, dt);
 		}
@@ -11439,6 +10792,7 @@ var Battle = class {
 		if (i.reload && u.mag < GUNS[u.cls].mag && u.reload <= 0) this.load(u);
 		if (i.fire && !sprint) this.shoot(u, u.a, 1);
 		if (i.special) this.special(u, i.ax, i.ay);
+		if (i.shell && h.rank >= 2) this.callShells(u.side, i.ax, i.ay);
 		if (i.strike && h.rank >= 4 && this.strikes[u.side] > 0) this.callStrike(u.side, i.ax, i.ay);
 	}
 	load(u) {
@@ -11459,13 +10813,22 @@ var Battle = class {
 			n: 7,
 			side
 		});
-		const ok = "폭격 요청 승인. 3초 뒤 착탄합니다.", run = "적 포격이 떨어집니다! 표시된 곳에서 벗어나십시오.";
-		this.ev({
-			k: "cap",
+		this.tell(x, y, side, "폭격 요청 승인. 3초 뒤 착탄합니다.", "적 폭격기가 옵니다! 표시된 곳에서 벗어나십시오.");
+	}
+	/** 사단 포병을 부른다. 폭격보다 약하지만 여러 번 쓸 수 있다. */
+	callShells(side, x, y) {
+		if (this.shells[side] <= 0 || this.shellCd[side] > 0) return;
+		this.shells[side]--;
+		this.shellCd[side] = 18;
+		this.incoming.push({
 			x,
 			y,
-			msg: side ? [run, ok] : [ok, run]
+			t: 2.4,
+			n: 4,
+			side,
+			gun: true
 		});
+		this.tell(x, y, side, "포격 요청 승인. 곧 착탄합니다.", "적 포격이 떨어집니다! 표시된 곳에서 벗어나십시오.");
 	}
 	shoot(u, a, err) {
 		const g = GUNS[u.cls];
@@ -11520,7 +10883,35 @@ var Battle = class {
 		u.spCd = 1.1;
 		u.lastShot = this.t;
 		const d = Math.hypot(tx - u.x, ty - u.y), a = Math.atan2(ty - u.y, tx - u.x);
-		if (GUNS[u.cls].special === "rocket") {
+		if (GUNS[u.cls].special === "mortar") {
+			const at = lobAt(u, tx, ty), D = Math.hypot(at.x - u.x, at.y - u.y), sp = (16 + D * .05) * (Math.hypot(u.vx, u.vy) > 30 ? 2.4 : 1) * (u.crouch ? .7 : 1), q = rand(this.rng) * 6.283, k = Math.sqrt(rand(this.rng)) * sp;
+			u.spCd = 1.9;
+			this.nades.push({
+				x: u.x,
+				y: u.y,
+				sx: u.x,
+				sy: u.y,
+				tx: at.x + Math.cos(q) * k,
+				ty: at.y + Math.sin(q) * k,
+				t: 0,
+				dur: 1.5 + D / 520,
+				side: u.side,
+				by: u.id,
+				lob: true
+			});
+			this.addFx({
+				k: "flash",
+				x: u.x + Math.cos(a) * 12,
+				y: u.y + Math.sin(a) * 12,
+				a,
+				t: 0
+			});
+			this.ev({
+				k: "cannon",
+				x: u.x,
+				y: u.y
+			});
+		} else if (GUNS[u.cls].special === "rocket") {
 			this.emit(u.x + Math.cos(a) * 20, u.y + Math.sin(a) * 20, a + (rand(this.rng) - .5) * .04, 560, u.side, u.id, 190, Math.max(60, Math.min(620, d + 20)), true);
 			this.ev({
 				k: "cannon",
@@ -11620,22 +11011,24 @@ var Battle = class {
 		this.bullets = this.bullets.filter((b) => b.left > 0);
 		for (const n of this.nades) {
 			n.t += dt;
-			const k = Math.min(1, n.t / (n.dur * .62));
+			const k = Math.min(1, n.t / (n.lob ? n.dur : n.dur * .62));
 			n.x = n.sx + (n.tx - n.sx) * k;
 			n.y = n.sy + (n.ty - n.sy) * k;
-			if (n.t >= n.dur) this.explode(n.x, n.y, 74, 115, n.side, n.by, null, 0);
+			if (n.t >= n.dur) this.explode(n.x, n.y, n.lob ? 68 : 74, n.lob ? 105 : 115, n.side, n.by, null, 0, n.lob ? .9 : .5);
 		}
 		this.nades = this.nades.filter((n) => n.t < n.dur);
 		for (const s of this.incoming) {
 			s.t -= dt;
 			if (s.t > 0) continue;
-			this.explode(s.x + range(this.rng, -85, 85), s.y + range(this.rng, -85, 85), 82, 120, s.side, -1, null, 0);
+			const w = s.gun ? 62 : 85;
+			this.explode(s.x + range(this.rng, -w, w), s.y + range(this.rng, -w, w), s.gun ? 64 : 82, s.gun ? 90 : 120, s.side, -1, null, 0, s.gun ? .9 : .5);
 			s.n--;
-			s.t = .22;
+			s.t = s.gun ? .4 : .22;
 		}
 		this.incoming = this.incoming.filter((s) => s.n > 0);
 	}
-	explode(x, y, r, dmg, side, by, direct, dd) {
+	/** hide는 참호와 숙이기가 막아 주는 정도. 멀리서 쏜 포탄은 참호가 잘 막는다. */
+	explode(x, y, r, dmg, side, by, direct, dd, hide = .5) {
 		this.addFx({
 			k: "boom",
 			x,
@@ -11670,7 +11063,7 @@ var Battle = class {
 			if (!u.alive || u.side === side && u.id !== by) continue;
 			const d = Math.hypot(u.x - x, u.y - y);
 			if (d < r * 2.2) u.supp = Math.min(1, u.supp + .5);
-			if (d < r && this.sees(x, y, u.x, u.y)) this.hurt(u, dmg * (1 - d / r * .65) * (1 - this.cover(u) * .5), side, by);
+			if (d < r && this.sees(x, y, u.x, u.y)) this.hurt(u, dmg * (1 - d / r * .65) * (1 - this.cover(u) * hide), side, by);
 		}
 		for (const k of this.tanks) {
 			if (k.hp <= 0 || k.out || k.side === side) continue;
@@ -11871,7 +11264,7 @@ var Battle = class {
 			u.react -= dt;
 			const d = Math.hypot(tx.x - u.x, tx.y - u.y);
 			const lob = GUNS[u.cls].special === "rocket" ? 420 : 240;
-			if (u.tTank && u.react <= 0 && u.special > 0 && u.spCd <= 0 && d < lob) {
+			if (u.tTank && u.cls !== "mortar" && u.react <= 0 && u.special > 0 && u.spCd <= 0 && d < lob) {
 				this.special(u, tx.x, tx.y);
 				u.spCd = 4;
 			} else if ((!u.tTank || tx.truck) && u.react <= 0 && u.pause <= 0 && Math.abs(ang(want - u.a)) < .25) {
@@ -11957,7 +11350,9 @@ var Battle = class {
 			u.target = tgt;
 			u.tTank = tank;
 		} else if (tgt >= 0 && u.hold < -range(this.rng, 1.2, 3)) u.hold = attacking ? range(this.rng, .9, 2.2) : 4;
-		if (tgt >= 0 && !tank && u.cls !== "at" && u.special > 0 && u.spCd <= 0 && best > 95 && best < 250 && rand(this.rng) < [
+		if (u.cls === "mortar") {
+			if (u.special > 0 && u.spCd <= 0) this.lob(u, attacking, skill);
+		} else if (tgt >= 0 && !tank && u.cls !== "at" && u.special > 0 && u.spCd <= 0 && best > 95 && best < 250 && rand(this.rng) < [
 			.006,
 			.025,
 			.045
@@ -12009,6 +11404,11 @@ var Battle = class {
 			}
 		}
 		if (dz < 380) u.flank = false;
+		if (u.cls === "mortar" && attacking && dz < 400 && dz > 170 && u.special > 0 && this.left(u.side) > 9) {
+			u.path = [];
+			u.spot = -1;
+			return;
+		}
 		const mate = (i) => this.units.some((o) => o !== u && o.alive && o.side === u.side && o.spot === zi * 1e3 + i);
 		const at = u.spot >= 0 && Math.floor(u.spot / 1e3) === zi ? z.spots[u.spot % 1e3] : null;
 		const control = this.s.kind === "control", contested = z.prog > 0 && (control || zi === this.zone);
@@ -12031,6 +11431,44 @@ var Battle = class {
 		}
 		const s = u.spot >= 0 ? z.spots[u.spot % 1e3] : z;
 		u.path = route(this.g, u.x, u.y, s.x, s.y);
+	}
+	/** 박격포 봇: 아군 누구든 겨누고 있는 적이면 벽 너머라도 쏜다. 적이 몰린 곳을 먼저 친다. */
+	lob(u, attacking, skill) {
+		const lv = this.s.sides[u.side].bot, g = this.f.gate;
+		if (g && attacking && !this.breached && this.zone > 0) {
+			const d = Math.hypot(g.x - u.x, g.y - u.y);
+			if (d > LOB[0] + 20 && d < LOB[1]) {
+				this.special(u, g.x, g.y);
+				u.spCd = 4.5;
+				return;
+			}
+		}
+		const aimed = new Set(this.units.filter((m) => m.alive && m.side === u.side && m.target >= 0 && !m.tTank).map((m) => m.target));
+		let best = 0, at = null;
+		for (const i of aimed) {
+			const e = this.units[i], d = Math.hypot(e.x - u.x, e.y - u.y);
+			if (!e.alive || d < LOB[0] + 15 || d > LOB[1]) continue;
+			const s = this.units.reduce((n, o) => n + (o.alive && o.side === e.side && Math.hypot(o.x - e.x, o.y - e.y) < 75 ? 1 : 0), 0) + (Math.hypot(e.vx, e.vy) < 20 ? .8 : 0);
+			if (s > best) {
+				best = s;
+				at = e;
+			}
+		}
+		if (!at) {
+			u.spCd = .8;
+			return;
+		}
+		const err = [
+			75,
+			48,
+			30
+		][lv] * (1.4 - skill * .5);
+		this.special(u, at.x + at.vx * .9 + range(this.rng, -err, err), at.y + at.vy * .9 + range(this.rng, -err, err));
+		u.spCd = [
+			9,
+			6.5,
+			5.2
+		][lv];
 	}
 	/** 쟁탈전: 분대마다 맡은 거점이 있고, 이미 우리 것이면 다른 곳을 돕는다. */
 	pickZone(u) {
@@ -12239,6 +11677,18 @@ var Battle = class {
 			}
 		}
 		for (const side of [0, 1]) {
+			if (this.shells[side] > 0 && this.shellCd[side] <= 0 && this.t > 25 && !this.humans.some((h) => !h.quit && h.side === side && h.rank >= 2) && rand(this.rng) < dt * [
+				.03,
+				.06,
+				.09
+			][this.s.sides[side].bot]) {
+				const z = K === "control" ? this.f.zones[Math.floor(rand(this.rng) * 3)] : this.cur;
+				const foes = this.units.filter((u) => u.alive && u.side !== side && Math.hypot(u.x - z.x, u.y - z.y) < 330);
+				if (foes.length > 2) {
+					const e = foes[Math.floor(rand(this.rng) * foes.length)];
+					this.callShells(side, e.x, e.y);
+				}
+			}
 			if (this.strikes[side] <= 0 || this.t < 45 || this.humans.some((h) => !h.quit && h.side === side && h.rank >= 4) || rand(this.rng) > dt * .06) continue;
 			const z = K === "control" ? this.f.zones[Math.floor(rand(this.rng) * 3)] : this.cur;
 			const foes = this.units.filter((u) => u.alive && u.side !== side && Math.hypot(u.x - z.x, u.y - z.y) < 330);
@@ -12324,6 +11774,906 @@ var Battle = class {
 		if (w !== -1) this.over = this.result(w);
 	}
 };
+// src/tac/game.ts
+var CLS_NOTE = {
+	rifle: "정확한 소총, 수류탄 3발",
+	mg: "연사, 수류탄 1발",
+	at: "단기관총, 로켓 3발",
+	mortar: "벽 너머로 쏘는 박격포, 권총"
+};
+var THROW = {
+	rifle: "투척",
+	mg: "투척",
+	at: "로켓",
+	mortar: "박격포"
+};
+var AMMO = {
+	grenade: "수류탄",
+	rocket: "로켓",
+	mortar: "박격포탄"
+};
+var WIN = {
+	base: [
+		"적 진지를 무너뜨렸습니다.",
+		"끝까지 진지를 지켜냈습니다.",
+		"공격이 저지됐습니다.",
+		"진지를 빼앗겼습니다."
+	],
+	control: [
+		"적을 밀어냈습니다.",
+		"적을 밀어냈습니다.",
+		"거점 싸움에서 밀렸습니다.",
+		"거점 싸움에서 밀렸습니다."
+	],
+	ambush: [
+		"보급대를 무너뜨렸습니다.",
+		"보급대를 무사히 통과시켰습니다.",
+		"보급대를 놓쳤습니다.",
+		"보급 차량을 너무 많이 잃었습니다."
+	]
+};
+/** 전투 화면. 시뮬레이션은 Session이 돌리고, 여기서는 입력을 모으고 그리기만 한다. */
+function openBattle(root, ses, b, s, close) {
+	const ground = paintGround(b), hu = ses.hu, multi = ses.multi;
+	const touch = matchMedia("(pointer: coarse)").matches;
+	const drill = ses.drill, H0 = b.humans[hu], my = H0.side, att = s.attacker === my, lead = H0.rank >= 4, call = H0.rank >= 2, K = KINDS[s.kind];
+	const hum = () => b.humans[hu], body = () => b.body(hu);
+	const el = document.createElement("section");
+	el.className = `tac${touch ? " touch" : ""}${drill ? " drill" : ""}`;
+	const tk = (i) => `<div class="tk n${s.sides[i].nation}"><b></b><span><i>${esc(s.sides[i].short)}</i> 남은 병력</span></div>`;
+	el.innerHTML = `
+    <canvas class="field" aria-label="전투 화면"></canvas>
+    <header class="tac-top">${tk(0)}<div class="mid"><time></time><div class="zs"></div></div>${tk(1)}</header>
+    ${drill ? "<div class=\"tac-coach\" role=\"status\"></div>" : ""}<p class="tac-msg" role="status"></p>
+    <canvas class="mini" width="190" aria-hidden="true"></canvas>
+    <footer class="tac-bot">
+      <div class="hp"><i></i></div>
+      <div class="gun"><strong></strong> <span class="ammo"></span><span class="sp"></span></div>
+      <div class="kd"></div>
+    </footer>
+    <div class="tac-btns"><button data-k="pause">${multi ? "메뉴" : "일시정지"}</button></div>
+    ${touch ? `<div class="pads">
+      <button data-h="sp">투척</button><button data-h="re">장전</button><button data-h="cr">숙이기</button>
+      ${lead ? "<button data-h=\"or\">분대</button>" : ""}${call ? "<button data-h=\"sh\">포격</button>" : ""}${lead ? "<button data-h=\"st\">폭격</button>" : ""}
+    </div>` : ""}
+    <div class="tac-card" hidden></div>`;
+	root.append(el);
+	const $ = (q) => el.querySelector(q);
+	const cv = $(".field"), g = cv.getContext("2d"), mini = $(".mini");
+	const card = $(".tac-card"), msg = $(".tac-msg"), tks = el.querySelectorAll(".tk b");
+	const cam = {
+		x: body().x,
+		y: body().y,
+		z: 1,
+		shake: 0
+	};
+	let W = 0, H = 0, dpr = 1, msgT = 0, hudT = 0, crouch = false;
+	/** 지금 떠 있는 창. 살아나거나 쓰러질 때는 dead와 빈 상태만 오간다. */
+	let open = "";
+	const keys = /* @__PURE__ */ new Set();
+	const mouse = {
+		x: 0,
+		y: 0,
+		down: false
+	}, one = {
+		reload: false,
+		special: false,
+		strike: false,
+		shell: false
+	};
+	const stickL = {
+		id: -1,
+		x0: 0,
+		y0: 0,
+		x: 0,
+		y: 0
+	}, stickR = {
+		id: -1,
+		x0: 0,
+		y0: 0,
+		x: 0,
+		y: 0,
+		a: body().a
+	};
+	const size = () => {
+		W = el.clientWidth;
+		H = el.clientHeight;
+		dpr = Math.min(2, devicePixelRatio || 1);
+		cv.width = W * dpr;
+		cv.height = H * dpr;
+		cam.z = Math.max(.62, Math.min(1.5, Math.sqrt(W * H) / 860));
+	};
+	const ro = new ResizeObserver(size);
+	ro.observe(el);
+	size();
+	mouse.x = W / 2 + Math.cos(body().a) * 150;
+	mouse.y = H / 2;
+	const say = (t, sec = 3.5) => {
+		msg.textContent = t;
+		msgT = sec;
+	};
+	const classes = (note = "") => `<div class="cls">${CLASSES.map((c) => `<button data-cls="${c}" aria-pressed="${hum().cls === c}"><b>${GUNS[c].name}</b><span>${CLS_NOTE[c]}</span></button>`).join("")}</div>${note}`;
+	const keysHelp = touch ? "<p>왼쪽을 끌어 이동하고, 오른쪽을 끌어 조준합니다. 오른쪽을 멀리 끌면 사격합니다.</p>" : `<ul class="keys"><li><kbd>WASD</kbd> 이동</li><li><kbd>마우스</kbd> 조준, 사격</li><li><kbd>Shift</kbd> 달리기</li><li><kbd>C</kbd> 숙이기</li><li><kbd>R</kbd> 장전</li><li><kbd>G</kbd> 수류탄, 로켓, 박격포</li>${call ? "<li><kbd>V</kbd> 포격 요청</li>" : ""}${lead ? "<li><kbd>B</kbd> 폭격 요청</li><li><kbd>F</kbd> 분대 따르기, 진격</li>" : ""}</ul>`;
+	const show = (k, html) => {
+		open = k;
+		card.className = `tac-card${k === "dead" ? " slim" : ""}`;
+		card.innerHTML = `<div>${html}</div>`;
+		card.hidden = false;
+	};
+	const hide = () => {
+		open = "";
+		card.hidden = true;
+	};
+	const deadCard = () => show("dead", b.tickets[my] > 0 ? `<h3>쓰러졌습니다</h3><p>잠시 뒤 다음 병사로 이어서 싸웁니다.</p>${classes()}` : "<h3>쓰러졌습니다</h3><p>예비대가 없습니다. 살아 있는 전우가 있으면 그 병사로 옮겨 싸웁니다.</p>");
+	const intro = () => {
+		if (drill) {
+			show("intro", `<h2>전투 훈련</h2><p>금색 원과 위쪽 안내를 따라 ${drill.total}단계를 익힙니다. 5분이면 끝납니다.</p>${keysHelp}<button class="go" data-k="go">훈련 시작</button>`);
+			return;
+		}
+		const me = s.sides[my], foe = s.sides[1 - my], n = (i) => b.left(i);
+		show("intro", `<h2>${esc(s.op === "quick" ? K.name : `${s.place} ${K.name}`)}</h2>
+      <p>${att ? K.atk : K.def}</p>
+      <dl><div><dt>지형</dt><dd>${TERRAIN_NAME[s.terrain]}${s.trench > .2 && s.kind !== "control" ? ", 참호" : ""}${s.night ? ", 밤" : ""}</dd></div>
+      <div><dt>아군</dt><dd>${esc(me.label)}. 병력 ${n(my)}${me.tanks ? `, 전차 ${me.tanks}대` : ""}${me.ammo < 1 ? ", 탄약 부족" : ""}</dd></div>
+      <div><dt>적군</dt><dd>${esc(foe.label)}. 병력 ${n(1 - my)}${foe.tanks ? `, 전차 ${foe.tanks}대` : ""}</dd></div></dl>
+      ${classes()}${keysHelp}<button class="go" data-k="go">${multi ? "준비 완료" : "전투 시작"}</button>`);
+	};
+	const menu = () => show("menu", `<h2>${multi ? "메뉴" : "일시정지"}</h2>${multi ? "<p>함께 하는 중이라 전투는 계속 진행됩니다.</p>" : ""}${keysHelp}<div class="row"><button class="go" data-k="go">계속하기</button><button data-k="mute">${muted ? "소리 켜기" : "소리 끄기"}</button><button data-k="quit">${drill ? "훈련 그만두기" : "전장 이탈"}</button></div>${drill || s.op === "quick" ? "" : "<p class=\"note\">이탈하면 공훈을 잃습니다.</p>"}`);
+	const resume = () => {
+		wake();
+		ses.paused = false;
+		if (body().alive) hide();
+		else deadCard();
+	};
+	const pause = () => {
+		if (open === "over" || open === "intro" || open === "menu") return;
+		ses.paused = true;
+		menu();
+	};
+	const squad = () => {
+		if (!lead) return;
+		const k = hum().order.k;
+		if (k === "follow") {
+			const a = world();
+			ses.act({
+				t: "squad",
+				order: {
+					k: "go",
+					x: a.x,
+					y: a.y
+				}
+			});
+			say("분대, 표시한 곳으로!");
+		} else if (k === "go") {
+			ses.act({
+				t: "squad",
+				order: { k: "auto" }
+			});
+			say("분대, 자유롭게 싸워라!");
+		} else {
+			ses.act({
+				t: "squad",
+				order: { k: "follow" }
+			});
+			say("분대, 나를 따르라!");
+		}
+	};
+	/** 화면을 끌어서는 거리를 정할 수 없으니, 박격포는 겨눈 쪽에 보이는 적을 찾아 맞춘다. */
+	const lobTouch = () => {
+		const p = body();
+		let best = .45, at = {
+			x: p.x + Math.cos(stickR.a) * 360,
+			y: p.y + Math.sin(stickR.a) * 360
+		};
+		for (const e of b.units) {
+			if (!e.alive || e.side === my || e.seen[my] <= b.t) continue;
+			const d = Math.hypot(e.x - p.x, e.y - p.y), q = Math.atan2(e.y - p.y, e.x - p.x) - stickR.a, off = Math.abs(Math.atan2(Math.sin(q), Math.cos(q)));
+			if (d > LOB[0] && d < LOB[1] && off < best) {
+				best = off;
+				at = {
+					x: e.x,
+					y: e.y
+				};
+			}
+		}
+		return at;
+	};
+	const world = () => touch && body().cls === "mortar" ? lobTouch() : touch ? {
+		x: body().x + Math.cos(stickR.a) * 250,
+		y: body().y + Math.sin(stickR.a) * 250
+	} : {
+		x: (mouse.x - W / 2) / cam.z + cam.x,
+		y: (mouse.y - H / 2) / cam.z + cam.y
+	};
+	/** 창이 떠 있으면 조작을 받지 않는다. 쓰러졌을 때는 상관없다. */
+	const blocked = () => open !== "" && open !== "dead";
+	const kd = (e) => {
+		if (e.code === "Escape" || e.code === "KeyP") {
+			if (!e.repeat) {
+				if (open === "menu") resume();
+				else pause();
+			}
+			return;
+		}
+		keys.add(e.code);
+		if (blocked()) return;
+		if (/^(Arrow|Space|Key[WASDCRGFBV]$)/.test(e.code)) e.preventDefault();
+		if (e.repeat) return;
+		if (e.code === "KeyC") crouch = !crouch;
+		if (e.code === "KeyR") one.reload = true;
+		if (e.code === "KeyG") one.special = true;
+		if (e.code === "KeyB") one.strike = true;
+		if (e.code === "KeyV") one.shell = true;
+		if (e.code === "KeyF") squad();
+	};
+	const ku = (e) => {
+		keys.delete(e.code);
+	};
+	const blur = () => {
+		keys.clear();
+		mouse.down = false;
+		stickL.id = stickR.id = -1;
+		if (!multi) pause();
+	};
+	const release = (e) => {
+		if (e.pointerType === "mouse") {
+			if (e.type === "pointercancel" || !(e.buttons & 1)) mouse.down = false;
+			return;
+		}
+		for (const st of [stickL, stickR]) if (st.id === e.pointerId) st.id = -1;
+	};
+	addEventListener("keydown", kd);
+	addEventListener("keyup", ku);
+	addEventListener("blur", blur);
+	addEventListener("pointerup", release);
+	addEventListener("pointercancel", release);
+	const at = (e) => {
+		const r = cv.getBoundingClientRect();
+		return [e.clientX - r.left, e.clientY - r.top];
+	};
+	cv.addEventListener("pointerdown", (e) => {
+		const [x, y] = at(e);
+		try {
+			cv.setPointerCapture(e.pointerId);
+		} catch {}
+		if (e.pointerType === "mouse") {
+			mouse.x = x;
+			mouse.y = y;
+			if (e.button === 2) one.special = true;
+			else if (e.button === 0) mouse.down = true;
+			return;
+		}
+		const st = x < W / 2 ? stickL : stickR;
+		if (st.id < 0) Object.assign(st, {
+			id: e.pointerId,
+			x0: x,
+			y0: y,
+			x,
+			y
+		});
+	});
+	const move = (e) => {
+		const [x, y] = at(e);
+		if (e.pointerType === "mouse") {
+			mouse.x = x;
+			mouse.y = y;
+			if (!(e.buttons & 1)) mouse.down = false;
+			else if (e.target === cv) mouse.down = true;
+			return;
+		}
+		for (const st of [stickL, stickR]) if (st.id === e.pointerId) {
+			st.x = x;
+			st.y = y;
+		}
+		if (stickR.id === e.pointerId && Math.hypot(x - stickR.x0, y - stickR.y0) > 8) stickR.a = Math.atan2(y - stickR.y0, x - stickR.x0);
+	};
+	addEventListener("pointermove", move);
+	cv.addEventListener("contextmenu", (e) => e.preventDefault());
+	el.addEventListener("click", (e) => {
+		const t = e.target.closest("button");
+		if (!t) return;
+		const { k, h, cls } = t.dataset;
+		if (cls) {
+			ses.act({
+				t: "cls",
+				cls
+			});
+			for (const q of t.parentElement.children) q.setAttribute("aria-pressed", String(q === t));
+		}
+		if (k === "go") resume();
+		if (k === "pause") pause();
+		if (k === "mute") {
+			setMuted(!muted);
+			menu();
+		}
+		if (k === "quit") ses.act({ t: "quit" });
+		if (k === "done") {
+			destroy();
+			close(t.dataset.to);
+			return;
+		}
+		if (h === "sp") one.special = true;
+		if (h === "re") one.reload = true;
+		if (h === "cr") {
+			crouch = !crouch;
+			t.setAttribute("aria-pressed", String(crouch));
+		}
+		if (h === "or") squad();
+		if (h === "st") one.strike = true;
+		if (h === "sh") one.shell = true;
+		t.blur();
+	});
+	const destroy = () => {
+		ro.disconnect();
+		el.remove();
+		removeEventListener("keydown", kd);
+		removeEventListener("keyup", ku);
+		removeEventListener("blur", blur);
+		removeEventListener("pointerup", release);
+		removeEventListener("pointercancel", release);
+		removeEventListener("pointermove", move);
+	};
+	const over = (r) => {
+		if (open === "over") return;
+		const h = hum(), won = !r.quit && r.winner === my, t = WIN[s.kind] ?? WIN.base;
+		const left = h.quit || r.quit && !r.humans.some((x) => x.pid === ses.me && !x.quit);
+		hud();
+		if (drill) {
+			show("over", won ? `<h2>훈련 완료</h2><p>이제 전장에 나갈 준비가 됐습니다. 지휘 훈련에서는 지도에서 사단을 움직이는 법을 배웁니다.</p><div class="row"><button class="go" data-k="done" data-to="lesson">지휘 훈련으로</button><button data-k="done">첫 화면으로</button></div>` : "<h2>훈련 중단</h2><p>훈련 탭에서 언제든 다시 시작할 수 있습니다.</p><button class=\"go\" data-k=\"done\">첫 화면으로</button>");
+			return;
+		}
+		show("over", `<h2>${won ? "승리" : left ? "전장 이탈" : "패배"}</h2>
+      <p>${left && !won ? "부대를 두고 전장을 떠났습니다." : t[(won ? 0 : 2) + (att ? 0 : 1)]}</p>
+      <dl><div><dt>사살</dt><dd>${h.kills}</dd></div><div><dt>전사</dt><dd>${h.deaths}</dd></div><div><dt>아군 손실</dt><dd>${r.losses[my]}</dd></div><div><dt>적 손실</dt><dd>${r.losses[1 - my]}</dd></div></dl>
+      ${b.humans.length > 1 ? `<table><thead><tr><th>이름</th><th>사살</th><th>전사</th></tr></thead><tbody>${b.humans.slice().sort((x, y) => y.kills - x.kills).map((x) => `<tr class="n${s.sides[x.side].nation}"><td>${esc(x.name)}</td><td>${x.kills}</td><td>${x.deaths}</td></tr>`).join("")}</tbody></table>` : ""}
+      <button class="go" data-k="done">${s.op === "quick" ? "돌아가기" : "전선으로 돌아가기"}</button>`);
+	};
+	const stick = (st) => {
+		const dx = st.x - st.x0, dy = st.y - st.y0, d = Math.hypot(dx, dy);
+		return st.id < 0 || d < 8 ? [
+			0,
+			0,
+			0
+		] : [
+			dx / Math.max(d, 52),
+			dy / Math.max(d, 52),
+			d
+		];
+	};
+	let wasAlive = true;
+	const frame = (dt) => {
+		const p = body();
+		if (!p) return;
+		const a = world(), [lx, ly, ld] = stick(stickL), [, , rd] = stick(stickR);
+		const on = (...c) => c.some((k) => keys.has(k)) ? 1 : 0;
+		const inp = blocked() ? {
+			...IDLE,
+			ax: a.x,
+			ay: a.y
+		} : {
+			mx: on("KeyD", "ArrowRight") - on("KeyA", "ArrowLeft") + lx,
+			my: on("KeyS", "ArrowDown") - on("KeyW", "ArrowUp") + ly,
+			ax: a.x,
+			ay: a.y,
+			fire: mouse.down || on("Space") > 0 || rd > 42,
+			sprint: on("ShiftLeft", "ShiftRight") > 0 || ld > 85 && rd < 8,
+			crouch,
+			...one
+		};
+		one.reload = one.special = one.strike = one.shell = false;
+		if (open !== "over") ses.input(inp);
+		for (const e of b.events) {
+			const mine = e.hu === hu;
+			if (e.hu !== void 0 && !mine && e.k !== "shot") continue;
+			play(e, p.x, p.y, hu);
+			if (e.k === "boom") cam.shake = Math.min(12, cam.shake + 500 / (60 + Math.hypot(e.x - p.x, e.y - p.y)));
+			if (e.k === "cap" && e.msg) say(e.msg[my], 4.5);
+			if (e.k === "kill") say("적을 쓰러뜨렸습니다", 1.2);
+		}
+		b.events.length = 0;
+		if (!(ses.paused && !multi)) {
+			const far = p.cls === "mortar" ? 2.6 : 1, lx2 = touch ? Math.cos(stickR.a) * 70 * far : (mouse.x - W / 2) * .28, ly2 = touch ? Math.sin(stickR.a) * 60 * far : (mouse.y - H / 2) * .28;
+			if (p.alive) {
+				const k = Math.min(1, dt * 7);
+				cam.x += (p.x + lx2 - cam.x) * k;
+				cam.y += (p.y + ly2 - cam.y) * k;
+			}
+			cam.shake *= Math.exp(-dt * 7);
+		}
+		const hw = W / 2 / cam.z - 50, hh = H / 2 / cam.z - 90;
+		cam.x = hw * 2 > b.f.w ? b.f.w / 2 : Math.max(hw, Math.min(b.f.w - hw, cam.x));
+		cam.y = hh * 2 > b.f.h ? b.f.h / 2 : Math.max(hh, Math.min(b.f.h - hh, cam.y));
+		if (p.alive !== wasAlive) {
+			wasAlive = p.alive;
+			if (!p.alive && open === "") deadCard();
+			else if (p.alive && open === "dead") hide();
+		}
+		if (ses.wait > 0 && open === "") say(`${Math.ceil(ses.wait)}초 뒤 시작합니다`, .3);
+		if (msgT > 0 && (msgT -= dt) <= 0) msg.textContent = "";
+		draw(g, b, ground, cam, W, H, dpr, touch ? null : mouse, hu, p.cls === "mortar" && p.alive && !blocked() ? lobAt(p, a.x, a.y) : null);
+		if (touch && !blocked()) {
+			for (const st of [stickL, stickR]) if (st.id >= 0) {
+				const [dx, dy] = stick(st);
+				g.fillStyle = "rgba(255,246,214,.16)";
+				g.beginPath();
+				g.arc(st.x0, st.y0, 52, 0, 7);
+				g.fill();
+				g.fillStyle = "rgba(255,246,214,.5)";
+				g.beginPath();
+				g.arc(st.x0 + dx * 52, st.y0 + dy * 52, 22, 0, 7);
+				g.fill();
+			}
+		}
+		if ((hudT -= dt) <= 0) {
+			hudT = .1;
+			hud();
+		}
+	};
+	const chips = () => {
+		if (s.kind === "ambush") return `<span class="on">차량 파괴 ${b.trucks[0]}/3</span><span>통과 ${b.trucks[1]}/3</span>`;
+		const wall = s.kind === "siege" && !b.breached && b.zone > 0;
+		return b.f.zones.map((z, i) => {
+			const on = s.kind === "control" || i === b.zone, pct = on && z.prog > 0 ? ` ${Math.round(z.prog * 100)}%` : "";
+			return `<span class="${z.owner === -1 ? "" : `n${s.sides[z.owner].nation}`}${on && s.kind !== "control" ? " on" : ""}">${i === b.zone && wall ? "성문 부수기" : z.name + pct}</span>`;
+		}).join("");
+	};
+	const hud = () => {
+		if (drill) {
+			const q = drill.step, h = `<b>${Math.min(drill.total, Math.max(0, drill.i) + 1)}/${drill.total} ${q.title}</b><span>${touch ? q.touch : q.pc}</span>`, c = $(".tac-coach");
+			if (c.innerHTML !== h) c.innerHTML = h;
+		}
+		const h = hum(), p = body(), gn = GUNS[p.cls], t = Math.max(0, Math.ceil(b.time));
+		tks[0].textContent = String(b.left(0));
+		tks[1].textContent = String(b.left(1));
+		$("time").textContent = b.time > 0 ? `${t / 60 | 0}:${String(t % 60).padStart(2, "0")}` : s.kind === "control" ? "0:00" : "연장전";
+		const z = chips(), zs = $(".zs");
+		if (zs.innerHTML !== z) zs.innerHTML = z;
+		$(".hp i").style.width = `${Math.max(0, p.alive ? p.hp : 0)}%`;
+		$(".gun strong").textContent = gn.name;
+		$(".ammo").textContent = p.reload > 0 ? "장전 중" : `${p.mag} / ${gn.mag}`;
+		$(".sp").textContent = ` ${AMMO[gn.special]} ${p.special}${call ? ` · 포격 ${b.shells[my]}${b.shells[my] && b.shellCd[my] > 0 ? ` (${Math.ceil(b.shellCd[my])}초)` : ""}` : ""}${lead ? ` · 폭격 ${b.strikes[my]}` : ""}`;
+		if (touch) $("[data-h=sp]").textContent = THROW[p.cls];
+		$(".kd").textContent = `사살 ${h.kills}${h.deaths ? ` · 전사 ${h.deaths}` : ""}${crouch ? " · 숙임" : ""}`;
+		minimap(mini, b, hu);
+	};
+	intro();
+	hud();
+	return {
+		frame,
+		over,
+		say,
+		destroy,
+		battle: b
+	};
+}
+// src/sim/bridge.ts
+/** 이 사람이 지금 들어갈 수 있는 전투 */
+function joinable(S, p) {
+	if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
+	return battleOf(S, p.div) ?? null;
+}
+var OPS = {
+	raid: {
+		name: "야간 습격",
+		gain: "이기면 적의 조직력과 참호를 깎습니다."
+	},
+	ambush: {
+		name: "보급대 매복",
+		gain: "이기면 적 사단의 보급이 36시간 끊깁니다."
+	},
+	escort: {
+		name: "보급대 호위",
+		gain: "이기면 우리 사단의 조직력과 병력이 회복됩니다."
+	}
+};
+/** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
+function raidTargets(S, M, p) {
+	const d = S.divs[p.div];
+	if (!d?.alive || S.hour < p.raidAt || battleOf(S, d.id)) return [];
+	return M.provs[d.loc].adj.filter((n) => !M.provs[n].sea.includes(d.loc) && enemiesAt(S, n, p.side).length);
+}
+/** 지형과 준비 상태로 전투 종류가 정해진다. */
+function kindOf(S, M, b) {
+	const p = M.provs[b.prov], dig = Math.max(0, ...b.def.map((i) => S.divs[i].dig));
+	if (b.atk.every((i) => p.sea.includes(S.divs[i].loc))) return "landing";
+	if (p.capital || p.vp && dig > .45) return "siege";
+	if (p.vp || dig < .22) return "control";
+	return "assault";
+}
+/** back은 이 싸움터를 옆에서 포격하고 있는 아군 사단 */
+function sideSetup(S, ds, side, back) {
+	const n = Math.max(1, ds.length);
+	const sum = (f) => ds.reduce((a, d) => a + f(d), 0);
+	const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
+	const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n;
+	return {
+		label: ds.map(divLabel).join(", ") || "수비대",
+		nation: side,
+		short: short(S, side),
+		tickets: Math.round(18 + Math.min(200, men) * .16 + org * .1),
+		skill: Math.min(1, .2 + org / 190 + cmd * .25),
+		tanks: Math.min(2, Math.round(tanks / 20)),
+		strikes: Math.min(1, S.sides[side].air),
+		shells: Math.min(9, Math.round((sum((d) => d.guns) + back.reduce((a, d) => a + d.guns, 0)) / 12 * (ds.every((d) => d.supplied) ? 1 : .5))),
+		ammo: ds.every((d) => d.supplied) ? 1 : .5,
+		bot: botLevel(S, side)
+	};
+}
+/** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
+function shape(t) {
+	const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
+	if (t.kind === "raid") {
+		Object.assign(a, {
+			tickets: 12,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		Object.assign(d, {
+			tickets: 9,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		t.night = true;
+	}
+	if (t.kind === "ambush") {
+		Object.assign(a, {
+			tickets: 10,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		Object.assign(d, {
+			tickets: 16,
+			tanks: 0,
+			strikes: 0,
+			shells: 0
+		});
+		if (t.terrain === "city") t.terrain = "forest";
+		t.trench = 0;
+	}
+	if (t.kind === "landing") {
+		a.tanks = 0;
+		d.tanks = Math.min(1, d.tanks);
+		a.tickets = Math.round(a.tickets * 1.15);
+		t.trench = Math.max(.5, t.trench);
+	}
+	if (t.kind === "siege") {
+		a.tickets = Math.round(a.tickets * 1.15);
+		a.tanks = Math.max(1, a.tanks);
+		d.tanks = Math.min(1, d.tanks);
+	}
+	return t;
+}
+/** 전략 지도의 상태(사기, 참호, 전차, 보급, 지형)를 그대로 전투 조건으로 옮긴다. */
+function battleSetup(S, M, b) {
+	return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, "battle");
+}
+function opSetup(S, M, p, prov, op) {
+	const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
+	return op === "escort" ? make(S, M, S.divs[p.div].loc, "ambush", foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
+}
+function make(S, M, prov, kind, atk, def, op) {
+	const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
+	const attacker = A[0].side < D[0].side ? 0 : 1;
+	const back = (side, at) => S.divs.filter((x) => x.alive && x.gun && at.includes(x.gun.to) && !hostile(S, x.side, side) && !A.includes(x) && !D.includes(x));
+	const a = sideSetup(S, A, A[0].side, back(A[0].side, [prov])), d = sideSetup(S, D, D[0].side, back(D[0].side, A.map((x) => x.loc)));
+	return shape({
+		kind,
+		seed: S.seed * 31 + S.hour * 977 + prov | 0,
+		terrain: M.provs[prov].terrain,
+		place: M.provs[prov].name,
+		prov,
+		attacker,
+		sides: attacker ? [d, a] : [a, d],
+		trench: Math.max(0, ...D.map((x) => x.dig)),
+		night: false,
+		atk,
+		def,
+		op
+	});
+}
+/** 전략 없이 바로 한 판 */
+function quickSetup(kind, terrain, attacker, seed, bots = [1, 1]) {
+	const side = (i) => ({
+		label: i ? "카르덴 부대" : "벨로아 부대",
+		nation: i,
+		short: i ? "카르덴" : "벨로아",
+		tickets: 46,
+		skill: .65,
+		tanks: 1,
+		strikes: 1,
+		shells: 3,
+		ammo: 1,
+		bot: bots[i]
+	});
+	return shape({
+		kind,
+		seed,
+		terrain,
+		place: KINDS[kind].name,
+		prov: -1,
+		attacker,
+		sides: [side(0), side(1)],
+		trench: kind === "control" ? 0 : .5,
+		night: false,
+		atk: [],
+		def: [],
+		op: "quick"
+	});
+}
+/** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
+var tankOk = (kind, attacker, side) => kind !== "raid" && kind !== "ambush" && !(kind === "landing" && side === attacker);
+function baseQuick(kind, attacker) {
+	return {
+		time: TIME[kind],
+		sides: quickSetup(kind, "plain", attacker, 1).sides.map((s) => ({
+			tickets: s.tickets,
+			tanks: s.tanks,
+			strikes: s.strikes,
+			shells: s.shells,
+			skill: 1
+		}))
+	};
+}
+function cleanQuick(x, kind, attacker) {
+	const b = baseQuick(kind, attacker), o = x ?? {};
+	const num = (v, lo, hi, or) => typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or;
+	return {
+		time: num(o.time, 90, 600, b.time),
+		sides: b.sides.map((d, i) => {
+			const q = (Array.isArray(o.sides) ? o.sides[i] : null) ?? {};
+			return {
+				tickets: num(q.tickets, 0, 150, d.tickets),
+				tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0,
+				strikes: num(q.strikes, 0, 5, d.strikes),
+				shells: num(q.shells, 0, 9, d.shells),
+				skill: num(q.skill, 0, 2, 1)
+			};
+		})
+	};
+}
+function withQuick(t, q) {
+	if (!q) return t;
+	t.time = q.time;
+	t.sides.forEach((s, i) => {
+		const r = q.sides[i];
+		Object.assign(s, {
+			tickets: r.tickets,
+			tanks: r.tanks,
+			strikes: r.strikes,
+			shells: r.shells,
+			skill: [
+				.4,
+				.65,
+				.9
+			][r.skill]
+		});
+	});
+	return t;
+}
+var tacSideOf = (t, S, nation) => S.team[t.sides[0].nation] === S.team[nation] ? 0 : S.team[t.sides[1].nation] === S.team[nation] ? 1 : -1;
+/** 전투 결과를 전선에 반영한다. 진 쪽은 사기가 크게 꺾이고, 수비 쪽이 무너지면 바로 물러난다. */
+function applyResult(S, M, t, r) {
+	const out = /* @__PURE__ */ new Map(), common = [];
+	const A = t.atk.map((i) => S.divs[i]), D = t.def.map((i) => S.divs[i]);
+	const attackWon = r.winner === t.attacker, W = attackWon ? A : D, L = attackWon ? D : A;
+	const lost = (ds) => r.losses[ds === A ? t.attacker : 1 - t.attacker];
+	const hit = (ds, org) => ds.forEach((d) => {
+		d.org = Math.max(0, d.org - org / Math.sqrt(ds.length));
+		d.men = Math.max(3, d.men - lost(ds) * .16 / ds.length);
+		d.lastFight = S.hour;
+	});
+	const names = (ds) => `${short(S, ds[0].side)} ${ds.map(divLabel).join(", ")}`;
+	if (t.op === "battle") {
+		const wl = r.quit ? 20 : 30;
+		hit(L, wl);
+		hit(W, 7);
+		common.push(`${names(L)}의 조직력이 ${Math.round(wl / Math.sqrt(L.length))} 떨어졌습니다.`);
+		for (const d of L) {
+			if (!d.alive || d.org >= 18) continue;
+			const nm = `${short(S, d.side)} ${josa(divLabel(d), "이")}`;
+			if (L === D) {
+				retreat(S, M, d, {
+					prov: t.prov,
+					atk: t.atk
+				});
+				common.push(d.alive ? `${nm} ${M.provs[t.prov].name}에서 물러났습니다.` : `${nm} 항복했습니다.`);
+			} else {
+				d.moveTo = -1;
+				d.path = [];
+				d.prog = 0;
+				common.push(`${nm} 공격을 포기했습니다.`);
+			}
+		}
+		S.battles = S.battles.filter((x) => x.atk.some((i) => S.divs[i].alive && S.divs[i].moveTo === x.prov) && x.def.some((i) => S.divs[i].alive && S.divs[i].loc === x.prov));
+	} else if (t.op === "raid") {
+		hit(L, 13);
+		hit(W, 3);
+		if (attackWon) for (const d of D) d.dig = Math.max(0, d.dig - .4);
+		common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? " 참호도 무너졌습니다." : ""}`);
+	} else if (attackWon) {
+		for (const d of D) {
+			d.cutUntil = S.hour + (t.op === "escort" ? 24 : 36);
+			d.men = Math.max(3, d.men - 4);
+		}
+		common.push(`${names(D)}의 보급이 ${t.op === "escort" ? 24 : 36}시간 끊깁니다.`);
+	} else if (t.op === "escort") {
+		for (const d of D) {
+			d.org = Math.min(100, d.org + 18);
+			d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8));
+		}
+		common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
+	} else {
+		hit(A, 8);
+		common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`);
+	}
+	const small = t.op !== "battle";
+	for (const h of r.humans) {
+		const p = S.players.find((q) => q.id === h.pid);
+		if (!p) continue;
+		p.kills += h.kills;
+		p.deaths += h.deaths;
+		p.battles++;
+		if (h.won) p.wins++;
+		if (small) p.raidAt = S.hour + 18;
+		else p.battleAt = S.hour + 10;
+		const merit = h.kills * 2 + h.captures * 8 + (h.won ? small ? 14 : 25 : 3) - (h.quit ? 10 : 0);
+		addMerit(S, p, merit);
+		const sign = `${merit >= 0 ? "+" : ""}${merit}`, lines = [...common, `공훈 ${sign}`];
+		if (h.won && small && rand(S) < .35 && S.sides[p.side].air < airMax(S, p.side)) {
+			S.sides[p.side].air++;
+			lines.push("적 포대 위치를 알아내 폭격 기회를 얻었습니다.");
+		}
+		const res = h.won ? "승리" : h.quit ? "이탈" : "패배";
+		log$1(S, {
+			kind: "career",
+			side: p.side,
+			to: p.id,
+			prov: t.prov,
+			text: `${t.place} ${KINDS[t.kind].name} ${res}. 사살 ${h.kills}, 공훈 ${sign}.`
+		});
+		out.set(h.pid, {
+			title: h.won ? "승리" : h.quit ? "전장 이탈" : "패배",
+			lines
+		});
+	}
+	return out;
+}
+/** 전투에서 병사를 이끄는 계급. 장교는 늘 분대를 지휘한다. */
+var battleRank = (S, p) => playerLevel(S, p) === "soldier" ? p.rank : 5;
+// src/ui/worldEdit.ts
+/** 나라 구성 단추 하나를 누른 결과. 글이면 안 되는 까닭이다. */
+function editWorld(c, M, v) {
+	const w = structuredClone(c.world ?? M.world ?? blankWorld(2)), cs = citiesOf(M.provs), n = w.cap.length, [k, a] = v.split(/[:=]/), x = Number(a);
+	const far = (i, j) => Math.hypot(cs[i].x - cs[j].x, cs[i].y - cs[j].y), held = (s) => w.own.flatMap((o, i) => o === s ? [i] : []);
+	const close = (i, js) => js.slice().sort((p, q) => far(i, p) - far(i, q))[0];
+	/** 도시를 넘긴다. 수도였으면 남은 도시로 옮긴다. */
+	const give = (i, to) => {
+		const from = w.own[i], rest = held(from).filter((q) => q !== i);
+		w.own[i] = to;
+		if (w.cap[from] === i && rest.length) w.cap[from] = close(i, rest);
+	};
+	if (k === "n" && x > 0) {
+		if (n >= 6) return `나라는 6개까지 만들 수 있습니다.`;
+		const big = w.cap.map((_, i) => i).sort((p, q) => held(q).length - held(p).length)[0], mine = held(big).filter((i) => i !== w.cap[big]);
+		if (!mine.length) return "나눠 줄 도시가 없습니다.";
+		const i = mine.sort((p, q) => far(q, w.cap[big]) - far(p, w.cap[big]))[0];
+		give(i, n);
+		w.cap.push(i);
+		w.team.push(-1);
+	} else if (k === "n") {
+		if (n <= 2) return "나라는 둘 이상이어야 합니다.";
+		const keep = w.own.flatMap((o, i) => o === n - 1 ? [] : [i]);
+		for (const i of held(n - 1)) w.own[i] = w.own[close(i, keep)];
+		w.cap.pop();
+		w.team.pop();
+		if (w.ally > n - 1) {
+			w.ally = n - 1;
+			w.team = w.team.map((t) => t >= w.ally ? -1 : t);
+		}
+	} else if (k === "put") {
+		const [city, to] = a.split(".").map(Number);
+		if (!(city >= 0 && city < cs.length && to >= 0 && to < n)) return "";
+		if (w.own[city] === to) w.cap[to] = city;
+		else if (held(w.own[city]).length < 2) return "그 나라의 마지막 도시입니다. 없애려면 나라 수를 줄이십시오.";
+		else give(city, to);
+	} else if (k === "even") Object.assign(w, splitCities(cs, n));
+	else if (k === "random") Object.assign(w, splitCities(cs, n, { rng: Math.random() * 1e9 | 0 }));
+	else if (k === "ally") {
+		if (x && n < 3) return "동맹전은 나라가 셋 이상이어야 합니다.";
+		w.ally = x ? 2 : 0;
+		w.team = w.cap.map((_, i) => x ? i % 2 : -1);
+	} else if (k === "add") {
+		if (w.ally < n) w.ally++;
+	} else if (k === "del") {
+		if (w.ally > 2) {
+			w.ally--;
+			w.team = w.team.map((t) => t === x ? -1 : t > x ? t - 1 : t);
+		}
+	} else if (k === "join") {
+		const [to, who] = a.split(".").map(Number);
+		if (!(who >= 0 && who < n && to >= 0 && to < w.ally)) return "";
+		w.team[who] = w.team[who] === to ? -1 : to;
+	}
+	if (w.ally && new Set(teamsOf(w)).size < 2) return k === "n" ? {
+		...w,
+		ally: 0,
+		team: w.cap.map(() => -1)
+	} : "모두 한편이면 싸울 상대가 없습니다.";
+	return fitWorld(w, M.provs);
+}
+/** 지도가 바뀌었으면 그 지도에 맞게 구성을 고친다. 도시 수가 같아도 지도가 다르면 새로 나눈다. */
+function refit(c, moved) {
+	const natural = blankWorld(makeMap(c.seed, c.shape).provs.reduce((a, p) => Math.max(a, p.home + 1), 2));
+	const w = !c.world || moved && c.world.cap.length === 2 ? natural : c.world;
+	c.world = makeMap(c.seed, c.shape, moved ? {
+		...w,
+		own: []
+	} : w).world;
+}
+// src/ui/rulesEdit.ts
+/** 세부 설정에서 보고 있는 나라 */
+var view = { tab: 0 };
+/** 편제를 한꺼번에 바꾼다. 전체 사단 수와 기갑사단 수는 그대로 둔다. */
+var preset = (army, p) => fill(p, army.reduce((a, u) => a + u.n, 0), army.filter(isArmor).reduce((a, u) => a + u.n, 0));
+var isPreset = (army, p) => JSON.stringify(preset(army, p)) === JSON.stringify(army);
+/** 단추 하나를 누른 결과. 화면만 바뀌면 null */
+function editRules(c, v, saved) {
+	if (v === "off") return { rules: null };
+	if (v === "on") return { rules: c.rules ?? cleanRules(saved ?? baseRules(c.mode, c.world), c.mode, c.world) };
+	if (v.startsWith("tab=")) {
+		view.tab = Number(v.slice(4));
+		return null;
+	}
+	if (!c.rules) return null;
+	const R = structuredClone(c.rules), [path, arg] = v.split(/[:=]/), by = Number(arg);
+	if (path === "days") R.days += by;
+	else {
+		const [i, k, u, f] = path.split("."), n = R.nations[Number(i)], t = n?.army[Number(u)];
+		if (!n) return null;
+		if (k === "same") R.nations = R.nations.map(() => structuredClone(n));
+		else if (k === "preset") n.army = preset(n.army, PRESETS.find((p) => p.id === arg) ?? PRESETS[0]);
+		else if (k === "add") {
+			if (n.army.length < 5) n.army.push({
+				inf: 4,
+				arm: 2,
+				art: 2,
+				n: 1
+			});
+		} else if (k === "del") {
+			if (n.army.length > 1) n.army.splice(Number(u), 1);
+		} else if (k === "u" && t) t[f] += by;
+		else if (k === "stock" || k === "staff") n[k] = by;
+		else if (k === "prod" || k === "air") n[k] += by;
+	}
+	return { rules: cleanRules(R, c.mode, c.world) };
+}
+function editQuick(c, v) {
+	if (v === "off") return { qrules: null };
+	const R = structuredClone(c.qrules ?? baseQuick(c.tac, c.attacker)), [path, arg] = v.split(/[:=]/), by = Number(arg);
+	const [i, k] = path.split("."), s = R.sides[Number(i)];
+	if (path === "time") R.time += by;
+	else if (s && k === "skill") s.skill = by;
+	else if (s && (k === "tickets" || k === "tanks" || k === "strikes" || k === "shells")) s[k] += by;
+	return { qrules: cleanQuick(R, c.tac, c.attacker) };
+}
+/** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. */
+function settle(c, change) {
+	const m = modeOf(c.mode);
+	if (!m.shapes.includes(c.shape)) {
+		c.shape = m.shapes[0];
+		change = {
+			...change,
+			shape: c.shape
+		};
+	}
+	if (c.mode !== "custom") c.world = null;
+	else if (!c.world || change.shape || change.seed !== void 0) refit(c, !change.world);
+	if (c.rules) c.rules = change.mode ? baseRules(c.mode, c.world) : cleanRules(c.rules, c.mode, c.world);
+	if (c.qrules) c.qrules = change.tac ? baseQuick(c.tac, c.attacker) : cleanQuick(c.qrules, c.tac, c.attacker);
+}
 // src/tac/drill.ts
 var W = 2300, H = 1100, MID = H / 2;
 /** 왼쪽에서 오른쪽으로 걸어가며 배우는 훈련장 */
@@ -12439,6 +12789,7 @@ var SETUP = {
 		skill: i ? .2 : .8,
 		tanks: 0,
 		strikes: 0,
+		shells: 0,
 		ammo: 1,
 		bot: i ? 0 : 1
 	}))
@@ -12551,9 +12902,39 @@ var Drill = class {
 				}
 			},
 			{
+				title: "포격 요청",
+				pc: "상병부터는 사단 포병을 부를 수 있습니다. 금색 원에서 모여 있는 적을 조준하고 V를 누르십시오.",
+				touch: "상병부터는 사단 포병을 부를 수 있습니다. 금색 원에서 모여 있는 적 쪽을 조준하고 포격 단추를 누르십시오.",
+				start: () => {
+					b.mark = {
+						x: 1400,
+						y: MID,
+						r: 40
+					};
+					b.shells[0] = 1;
+					b.shellCd[0] = 0;
+					this.herd = () => foes([1630, -12], [1665, 14], [1640, 30]);
+					this.herd();
+				},
+				done: () => {
+					if (at()) b.mark = null;
+					if (b.incoming.length) this.t = -1;
+					if (!clear()) {
+						if (b.shells[0] < 1 && !b.incoming.length) b.shells[0] = 1;
+						return false;
+					}
+					if (this.t === -1) {
+						b.shells[0] = 0;
+						return true;
+					}
+					this.herd();
+					return false;
+				}
+			},
+			{
 				title: "폭격 요청",
-				pc: "하사부터는 폭격을 부를 수 있습니다. 적 전차를 조준하고 B를 누르십시오. 가까이 가면 위험합니다.",
-				touch: "하사부터는 폭격을 부를 수 있습니다. 금색 원 안에서 적 전차 쪽을 조준하고 폭격 단추를 누르십시오.",
+				pc: "하사부터는 폭격도 부를 수 있습니다. 횟수가 적은 대신 훨씬 셉니다. 적 전차를 조준하고 B를 누르십시오.",
+				touch: "하사부터는 폭격도 부를 수 있습니다. 횟수가 적은 대신 훨씬 셉니다. 금색 원 안에서 적 전차 쪽을 조준하고 폭격 단추를 누르십시오.",
 				start: () => {
 					b.mark = {
 						x: 1400,
@@ -12605,6 +12986,7 @@ var Drill = class {
 		];
 	}
 	mates = [];
+	herd = () => {};
 	get h() {
 		return this.b.humans[0];
 	}
@@ -12652,13 +13034,8 @@ var Drill = class {
 	}
 };
 // src/tac/snap.ts
-var CL = [
-	"rifle",
-	"mg",
-	"at"
-];
 var r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100;
-var UN = 12, KN = 7, BN = 6, NN = 6;
+var UN = 12, KN = 7, BN = 6, NN = 8;
 function takeSnap(b) {
 	const s = {
 		u: [],
@@ -12667,10 +13044,10 @@ function takeSnap(b) {
 		n: [],
 		zs: []
 	};
-	for (const u of b.units) s.u.push(r1(u.x), r1(u.y), r2(u.a), Math.round(u.hp), (u.alive ? 1 : 0) | (u.crouch ? 2 : 0) | (u.seen[0] > b.t ? 4 : 0) | (u.seen[1] > b.t ? 8 : 0) | (u.reload > 0 ? 16 : 0), u.mag, u.special, CL.indexOf(u.cls), u.hu, Math.round(u.vx), Math.round(u.vy), r2(u.heat));
+	for (const u of b.units) s.u.push(r1(u.x), r1(u.y), r2(u.a), Math.round(u.hp), (u.alive ? 1 : 0) | (u.crouch ? 2 : 0) | (u.seen[0] > b.t ? 4 : 0) | (u.seen[1] > b.t ? 8 : 0) | (u.reload > 0 ? 16 : 0), u.mag, u.special, CLASSES.indexOf(u.cls), u.hu, Math.round(u.vx), Math.round(u.vy), r2(u.heat));
 	for (const k of b.tanks) s.k.push(r1(k.x), r1(k.y), r2(k.a), r2(k.ta), Math.round(k.hp), (k.out ? 1 : 0) | (k.seen[0] > b.t ? 4 : 0) | (k.seen[1] > b.t ? 8 : 0), 0);
 	for (const q of b.bullets) s.b.push(r1(q.x), r1(q.y), Math.round(q.vx), Math.round(q.vy), q.side | (q.rocket ? 2 : 0), Math.round(q.gone));
-	for (const q of b.nades) s.n.push(r1(q.x), r1(q.y), r2(q.t), q.dur, q.side, 0);
+	for (const q of b.nades) s.n.push(r1(q.x), r1(q.y), r2(q.t), r2(q.dur), q.side, q.lob ? 1 : 0, Math.round(q.tx), Math.round(q.ty));
 	for (const z of b.f.zones) s.zs.push(r1(z.x), r1(z.y), z.owner, z.by, r2(z.prog));
 	return {
 		t: r2(b.t),
@@ -12678,6 +13055,11 @@ function takeSnap(b) {
 		z: b.zone,
 		tk: b.tickets,
 		st: b.strikes,
+		sh: [
+			...b.shells,
+			r1(b.shellCd[0]),
+			r1(b.shellCd[1])
+		],
 		tr: b.trucks,
 		br: b.breached,
 		ls: b.losses,
@@ -12709,6 +13091,8 @@ var Mirror = class {
 		b.zone = s.z;
 		b.tickets = s.tk;
 		b.strikes = s.st;
+		b.shells = [s.sh[0], s.sh[1]];
+		b.shellCd = [s.sh[2], s.sh[3]];
 		b.trucks = s.tr;
 		b.breached = s.br;
 		b.losses = s.ls;
@@ -12735,7 +13119,7 @@ var Mirror = class {
 			u.reload = f & 16 ? 1 : 0;
 			u.mag = a[o + 5];
 			u.special = a[o + 6];
-			u.cls = CL[a[o + 7]];
+			u.cls = CLASSES[a[o + 7]];
 			u.hu = a[o + 8];
 			u.heat = a[o + 11];
 			u.seen = [f & 4 ? s.t + 1 : 0, f & 8 ? s.t + 1 : 0];
@@ -12773,10 +13157,11 @@ var Mirror = class {
 			t: s.n[o + 2],
 			dur: s.n[o + 3],
 			side: s.n[o + 4],
+			lob: s.n[o + 5] > 0,
+			tx: s.n[o + 6],
+			ty: s.n[o + 7],
 			sx: 0,
 			sy: 0,
-			tx: 0,
-			ty: 0,
 			by: -2
 		});
 		b.incoming = s.i;
@@ -12848,7 +13233,8 @@ function cleanInput(x) {
 		crouch: o.crouch === true,
 		reload: o.reload === true,
 		special: o.special === true,
-		strike: o.strike === true
+		strike: o.strike === true,
+		shell: o.shell === true
 	};
 }
 // src/ui/lesson.ts
@@ -12886,7 +13272,7 @@ var WarLesson = class {
 			org: 38,
 			men: 55,
 			guns: 6,
-			dig: 0
+			dig: .3
 		});
 		for (let i = 1; i <= 2; i++) Object.assign(S.divs[i], { org: 95 });
 		S.log = [];
@@ -12929,8 +13315,14 @@ var WarLesson = class {
 				}
 			},
 			{
+				title: "포격",
+				text: () => `앞쪽 ${nm(this.foe)}에 지친 적이 참호를 파고 있습니다. 그 지역을 누르고 '포격'을 누르십시오. 12시간마다 쏘아 참호와 조직력을 깎습니다.`,
+				mark: () => this.foe,
+				done: () => D().gun?.to === this.foe || (D().gunAt ?? 0) > 0
+			},
+			{
 				title: "공격",
-				text: () => `앞쪽 ${nm(this.foe)}에 지친 적이 있습니다. 그 지역을 누르고 '공격'을 누르십시오.`,
+				text: () => `이제 공격합니다. ${nm(this.foe)} 지역을 누르고 '공격'을 누르십시오. 움직이면 포격은 멈춥니다.`,
 				mark: () => this.foe,
 				done: () => D().moveTo === this.foe || S.owner[this.foe] === 0
 			},
@@ -13675,7 +14067,8 @@ var Session = class {
 			...i,
 			reload: i.reload || h.inp.reload,
 			special: i.special || h.inp.special,
-			strike: i.strike || h.inp.strike
+			strike: i.strike || h.inp.strike,
+			shell: i.shell || h.inp.shell
 		};
 	}
 	input(i) {
@@ -13688,7 +14081,8 @@ var Session = class {
 			...i,
 			reload: i.reload || p.reload,
 			special: i.special || p.special,
-			strike: i.strike || p.strike
+			strike: i.strike || p.strike,
+			shell: i.shell || p.shell
 		};
 	}
 	closeBattle() {
@@ -13750,7 +14144,8 @@ var Session = class {
 					...this.inp,
 					reload: false,
 					special: false,
-					strike: false
+					strike: false,
+					shell: false
 				};
 			}
 			return;
@@ -14276,6 +14671,34 @@ var MapView = class {
 			g.arc(p.x, p.y, 44 + Math.sin(this.t * 5) * 4, 0, 7);
 			g.stroke();
 		}
+		for (const s of S.shells ?? []) {
+			if (vis && !vis.has(s.to)) continue;
+			const a = M.provs[s.from], b = M.provs[s.to], up = Math.hypot(b.x - a.x, b.y - a.y) * .32;
+			for (let i = 0; i < 3; i++) {
+				const k = (this.t * .8 + i / 3 + s.from * .13) % 1, x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k - Math.sin(k * Math.PI) * up;
+				if (!vis || vis.has(s.from)) {
+					g.fillStyle = INK;
+					g.beginPath();
+					g.arc(x, y, 3.4 * ui, 0, 7);
+					g.fill();
+					g.fillStyle = TINT[s.side];
+					g.beginPath();
+					g.arc(x, y, 2 * ui, 0, 7);
+					g.fill();
+				}
+				const q = (k + .34) % 1, ex = b.x + Math.sin(i * 2.4 + s.from) * 24, ey = b.y + Math.cos(i * 2.4 + s.from) * 17 - 4;
+				g.globalAlpha = 1 - q;
+				g.fillStyle = "#ff9a3c";
+				g.beginPath();
+				g.arc(ex, ey, (5 + q * 13) * ui, 0, 7);
+				g.fill();
+				g.fillStyle = "#fff2b0";
+				g.beginPath();
+				g.arc(ex, ey, 7 * (1 - q) * ui, 0, 7);
+				g.fill();
+				g.globalAlpha = 1;
+			}
+		}
 		for (const b of S.battles) {
 			if (vis && !vis.has(b.prov)) continue;
 			const a = M.provs[S.divs[b.atk[0]].loc], p = M.provs[b.prov], x = p.x + (a.x - p.x) * .45, y = p.y + (a.y - p.y) * .45;
@@ -14326,6 +14749,11 @@ var MapView = class {
 			g.lineTo(sx + sw, sy + sh);
 			g.moveTo(sx + sw, sy);
 			g.lineTo(sx, sy + sh);
+		} else if (d.kind === "art") {
+			g.fillStyle = INK;
+			g.arc(sx + sw / 2, sy + sh / 2, 3.6 * ui, 0, 7);
+			g.fill();
+			g.beginPath();
 		} else g.ellipse(sx + sw / 2, sy + sh / 2, sw * .36, sh * .29, 0, 0, 7);
 		g.rect(sx, sy, sw, sh);
 		g.stroke();
@@ -14360,7 +14788,7 @@ var MapView = class {
 };
 var fightNote = (S, d) => {
 	const b = battleOf(S, d.id);
-	return b ? b.atk.includes(d.id) ? "공격 중" : "방어 중" : d.moveTo >= 0 ? "이동 중" : d.dig > .6 ? "참호 구축" : "대기";
+	return b ? b.atk.includes(d.id) ? "공격 중" : "방어 중" : d.moveTo >= 0 ? "이동 중" : d.gun ? "포격 중" : d.dig > .6 ? "참호 구축" : "대기";
 };
 // src/ui/shell.ts
 /** 화면들이 함께 쓰는 것 */
@@ -14543,7 +14971,7 @@ function rulesForm(c) {
 	const i = view.tab < R.nations.length ? view.tab : 0, n = R.nations[i], total = armyCount(n), full = total >= 20;
 	const unit = (t, k) => {
 		const s = tplStats(t), key = `${i}.u.${k}`;
-		return `<div class="tpl"><h4>편제 ${k + 1}: ${isArmor(t) ? "기갑사단" : "보병사단"}${n.army.length > 1 ? `<button type="button" data-set="rule" data-v="${i}.del.${k}"${total - t.n < 1 ? " disabled" : ""}>없애기</button>` : ""}</h4>
+		return `<div class="tpl"><h4>편제 ${k + 1}: ${KIND_NAME[kindOfTpl(t)]}${n.army.length > 1 ? `<button type="button" data-set="rule" data-v="${i}.del.${k}"${total - t.n < 1 ? " disabled" : ""}>없애기</button>` : ""}</h4>
       ${step("rule", "사단 수", `${t.n}개`, `${key}.n`, 1, t.n <= 0 || total <= 1, full)}
       ${step("rule", "보병 대대", t.inf, `${key}.inf`, 1, t.inf <= 1, t.inf >= TPL_MAX.inf)}${step("rule", "전차 대대", t.arm, `${key}.arm`, 1, t.arm <= 0, t.arm >= TPL_MAX.arm)}${step("rule", "포병 대대", t.art, `${key}.art`, 1, t.art <= 0, t.art >= TPL_MAX.art)}
       <p class="note">사단 하나가 공격 ${s.atk}, 방어 ${s.def}, 채우는 비용 ${s.cost}${s.fast ? ", 이동 빠름" : ""}</p></div>`;
@@ -14551,7 +14979,7 @@ function rulesForm(c) {
 	return wrap(true, "rule", `${step("rule", "전쟁 기간", `${R.days}일`, "days", 2, R.days <= 6, R.days >= 90)}
     <div class="chips fit nat">${m.nations.map((x, q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${x.short}</button>`).join("")}</div>
     <p class="note">${m.nations[i].short} 사단 ${total}개 (최대 20개)</p>
-    <div class="chips">${PRESETS.map((p) => `<button type="button" data-set="rule" data-v="${i}.preset=${p.id}" ${press(isPreset(n.army, p.tpl))}>${p.name}</button>`).join("")}</div>
+    <div class="chips">${PRESETS.map((p) => `<button type="button" data-set="rule" data-v="${i}.preset=${p.id}" ${press(isPreset(n.army, p))}>${p.name}</button>`).join("")}</div>
     ${n.army.map(unit).join("")}
     ${n.army.length < 5 ? `<button type="button" data-set="rule" data-v="${i}.add"${full ? " disabled" : ""}>편제 추가</button>` : ""}
     ${step("rule", "생산력", `${n.prod}%`, `${i}.prod`, 25, n.prod <= 25, n.prod >= 400)}
@@ -14564,14 +14992,14 @@ function quickRulesForm(c) {
 	if (!R) return wrap(false, "qrule", "");
 	return wrap(true, "qrule", `${step("qrule", "제한 시간", `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ""}`, "time", 30, R.time <= 90, R.time >= 600)}
     ${R.sides.map((s, i) => `<div class="tpl"><h4>${SIDES[i]}</h4>${step("qrule", "예비대", `${s.tickets}명`, `${i}.tickets`, 5, s.tickets <= 0, s.tickets >= 150)}
-      ${tankOk(c.tac, c.attacker, i) ? step("qrule", "전차", s.tanks, `${i}.tanks`, 1, s.tanks <= 0, s.tanks >= 4) : ""}${step("qrule", "폭격", s.strikes, `${i}.strikes`, 1, s.strikes <= 0, s.strikes >= 5)}${pickOne("qrule", "봇 병사", QSKILL, s.skill, `${i}.skill`)}</div>`).join("")}`);
+      ${tankOk(c.tac, c.attacker, i) ? step("qrule", "전차", s.tanks, `${i}.tanks`, 1, s.tanks <= 0, s.tanks >= 4) : ""}${step("qrule", "포격", s.shells, `${i}.shells`, 1, s.shells <= 0, s.shells >= 9)}${step("qrule", "폭격", s.strikes, `${i}.strikes`, 1, s.strikes <= 0, s.strikes >= 5)}${pickOne("qrule", "봇 병사", QSKILL, s.skill, `${i}.skill`)}</div>`).join("")}`);
 }
 var tplText = (t) => `보병 ${t.inf} 전차 ${t.arm} 포병 ${t.art}`;
 /** 손님에게 보여 줄 요약 */
 function rulesNote(c, quick) {
-	if (quick) return c.qrules ? `<div class="ops"><b>세부 설정</b><p>제한 시간 ${c.qrules.time}초</p>${c.qrules.sides.map((s, i) => `<p>${SIDES[i]}: 예비대 ${s.tickets}명, 전차 ${s.tanks}, 폭격 ${s.strikes}, 봇 병사 ${QSKILL[s.skill]}</p>`).join("")}</div>` : "";
+	if (quick) return c.qrules ? `<div class="ops"><b>세부 설정</b><p>제한 시간 ${c.qrules.time}초</p>${c.qrules.sides.map((s, i) => `<p>${SIDES[i]}: 예비대 ${s.tickets}명, 전차 ${s.tanks}, 포격 ${s.shells}, 폭격 ${s.strikes}, 봇 병사 ${QSKILL[s.skill]}</p>`).join("")}</div>` : "";
 	const m = modeWith(c.mode, c.world);
-	return c.rules ? `<div class="ops"><b>세부 설정</b><p>전쟁 기간 ${c.rules.days}일</p>${c.rules.nations.map((n, i) => `<p><strong class="n${i}">${m.nations[i]?.short}</strong> ${n.army.filter((u) => u.n).map((u) => `${isArmor(u) ? "기갑" : "보병"}사단 ${u.n} (${tplText(u)})`).join(", ")}, 생산력 ${n.prod}%, 폭격기 ${n.air}, 재고 ${STOCK[n.stock]}, 지휘관 ${STAFF[n.staff]}</p>`).join("")}</div>` : "";
+	return c.rules ? `<div class="ops"><b>세부 설정</b><p>전쟁 기간 ${c.rules.days}일</p>${c.rules.nations.map((n, i) => `<p><strong class="n${i}">${m.nations[i]?.short}</strong> ${n.army.filter((u) => u.n).map((u) => `${KIND_NAME[kindOfTpl(u)]} ${u.n} (${tplText(u)})`).join(", ")}, 생산력 ${n.prod}%, 폭격기 ${n.air}, 재고 ${STOCK[n.stock]}, 지휘관 ${STAFF[n.staff]}</p>`).join("")}</div>` : "";
 }
 // src/ui/setup.ts
 var ROLES = [
@@ -14951,16 +15379,27 @@ function warScreen(ses, exit, intro) {
 		const sea = p.div >= 0 && S.divs[p.div].alive && a.sea.includes(S.divs[p.div].loc);
 		const info = `<p><b>${a.name}</b> ${short(S, S.owner[q])} 땅, ${TERRAIN_NAME[a.terrain]}${a.vp ? `, 도시 점수 ${a.vp}` : ""}. ${!see ? "시야 밖입니다." : foes.length ? `적 사단 ${foes.length}개, ${est < 90 * foes.length ? "약해 보입니다." : est < 145 * foes.length ? "보통입니다." : "강해 보입니다."}` : pals.length ? `아군 사단 ${pals.length}개.` : enemy ? "비어 있는 적 지역입니다." : "아군 지역입니다."}${sea ? " 바다를 건너야 해서 느리고 불리합니다." : ""}</p>`;
 		const btn = [];
+		const reach = S.divs.filter((d) => d.alive && d.side === p.side && M.provs[d.loc].adj.includes(q) && (lv === "S" || (lv === "C" ? d.corps === S.seats[p.seat].idx : d.id === p.div)));
+		const ready = reach.filter((d) => !cantShell(S, M, d, q) && !(d.gun?.to === q && d.gun.man)), firing = reach.filter((d) => d.gun?.to === q && d.gun.man);
+		const guns = (one) => {
+			if (!foes.length || !reach.length) return "";
+			if (!ready.length && firing.length) return "<button data-k=\"cease\">포격 중지</button>";
+			if (ready.length) return `<button data-k="shell">포격${one ? "" : ` (사단 ${ready.length}개)`}</button>`;
+			return one ? `<button disabled>포격</button><span class="note">${cantShell(S, M, reach[0], q)}</span>` : "";
+		};
 		if (lv === "S") {
 			for (const c of [0, 1]) btn.push(`<button class="go" data-obj="${c}">${c + 1}군단 ${enemy ? "점령 목표로" : "사수 지점으로"}</button>`);
 			if (foes.length) btn.push(`<button data-k="air"${S.sides[p.side].air ? "" : " disabled"}>폭격 (${S.sides[p.side].air})</button>`);
+			btn.push(guns(false));
 		} else if (lv === "C") {
 			if (view.picked.size) btn.push(`<button class="go" data-k="order">${enemy ? "공격 명령" : "방어 명령"}</button>`);
 			else btn.push("<span class=\"note\">먼저 사단을 고르십시오.</span>");
+			btn.push(guns(false));
 			if (foes.length) btn.push("<button data-k=\"askair\">폭격 요청</button>");
 		} else if (lv === "D") {
 			const d = S.divs[p.div];
 			if (d.alive) btn.push(d.loc === q ? "<button class=\"go\" data-k=\"halt\">정지, 참호 파기</button>" : `<button class="go" data-k="move">${foes.length ? "공격" : "이동"}</button>`);
+			btn.push(guns(true));
 			if (foes.length) btn.push("<button data-k=\"askair\">폭격 요청</button>");
 		}
 		return `<div>${info}<div class="row">${btn.join("")}<button data-k="close">닫기</button></div></div>`;
@@ -14982,9 +15421,9 @@ function warScreen(ses, exit, intro) {
 			const desc = m.id === "custom" ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ""}` : m.desc;
 			const t = {
 				soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? "" : "기다리기 지루하면 빨리감기를 쓰거나 "}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다.`,
-				D: "지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.",
+				D: "지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 포가 10문 넘으면 이웃한 적을 포격해 참호를 먼저 부술 수 있습니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.",
 				C: "카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.",
-				S: "지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다."
+				S: "지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다."
 			};
 			return `<h2>${m.name}, ${roleName(lv)}</h2><p>${desc}</p><p>${t[lv]}</p>
         <p>${hold ? `공격 쪽은 ${days}일 안에 수도를 빼앗아야 합니다.` : S.names.length === 2 ? `적 수도를 점령하거나 적의 도시 대부분을 빼앗으면 이깁니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.` : `수도를 잃은 나라는 항복하고 땅은 점령국이 가져갑니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.`}</p>
@@ -15224,6 +15663,19 @@ function warScreen(ses, exit, intro) {
 					prov: q
 				});
 				break;
+			case "shell":
+			case "cease": {
+				const on = d.k === "shell", lv = playerLevel(S, p);
+				const ds = S.divs.filter((x) => x.alive && x.side === p.side && (lv === "S" || (lv === "C" ? x.corps === S.seats[p.seat].idx : x.id === p.div)) && (on ? !cantShell(S, M, x, q) && !(x.gun?.to === q && x.gun.man) : x.gun?.to === q));
+				for (const x of ds) cmd({
+					t: "shell",
+					div: x.id,
+					prov: q,
+					on
+				});
+				if (ds.length > 1) toast(on ? `사단 ${ds.length}개가 ${josa(M.provs[q].name, "을")} 포격합니다.` : "포격을 멈췄습니다.");
+				break;
+			}
 			case "askair":
 				cmd({
 					t: "askAir",
@@ -15921,7 +16373,7 @@ summary { display: grid; grid-template-columns: auto 1fr 54px; gap: 8px; align-i
 .tac-card { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; background: #14160f9c; overflow: auto; }
 .tac-card dl { display: grid; gap: 5px; } .tac-card dl div { display: grid; grid-template-columns: 76px 1fr; gap: 8px; } .tac-card dt { color: var(--dim); }
 .tac-card table { border-collapse: collapse; font-size: 15px; } .tac-card th { text-align: left; font-weight: 400; color: var(--dim); } .tac-card td, .tac-card th { padding: 3px 10px 3px 0; }
-.cls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .cls button { display: grid; gap: 2px; padding: 9px 6px; align-content: start; } .cls span { font-size: 13px; line-height: 1.3; }
 .keys { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 12px; font-size: 14px; }
 kbd { font: 700 13px var(--body); padding: 2px 7px; background: var(--dark); border-radius: 3px; }
@@ -15950,6 +16402,8 @@ kbd { font: 700 13px var(--body); padding: 2px 7px; background: var(--dark); bor
   .tac-bot { width: auto; left: 8px; right: 8px; bottom: 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 7px 10px; } .hp { grid-column: 1 / -1; } .gun .sp { display: inline; } .gun { margin: 0; }
   .pads { bottom: 86px; } .tac-card { padding: 10px; } .tac-card > div { padding: 16px; gap: 10px; } .tac-card h2 { font-size: 28px; }
 }
+/* 가로로 든 폰: 단추를 두 줄로 놓아야 일시정지와 겹치지 않는다. */
+@media (max-height: 520px) { .pads { grid-template-columns: 1fr 1fr; bottom: 120px; } .zs span { flex: none; } .tac-top .mid { flex: none; } .tac-top { width: max-content; } }
 /*$vite$:1*/</style>
 </head>
 <body>

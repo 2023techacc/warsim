@@ -204,6 +204,17 @@ export class MapView {
       this.counter(S, d, q.x, q.y, ui, me);
     }
     if (this.live >= 0) { const p = M.provs[this.live]; g.strokeStyle = GOLD; g.lineWidth = 4; g.beginPath(); g.arc(p.x, p.y, 44 + Math.sin(this.t * 5) * 4, 0, 7); g.stroke(); }
+    // 포격: 포탄이 날아가 터지는 모습
+    for (const s of S.shells ?? []) {
+      if (vis && !vis.has(s.to)) continue;
+      const a = M.provs[s.from], b = M.provs[s.to], up = Math.hypot(b.x - a.x, b.y - a.y) * 0.32;
+      for (let i = 0; i < 3; i++) {
+        const k = (this.t * 0.8 + i / 3 + s.from * 0.13) % 1, x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k - Math.sin(k * Math.PI) * up;
+        if (!vis || vis.has(s.from)) { g.fillStyle = INK; g.beginPath(); g.arc(x, y, 3.4 * ui, 0, 7); g.fill(); g.fillStyle = TINT[s.side]; g.beginPath(); g.arc(x, y, 2 * ui, 0, 7); g.fill(); }
+        const q = (k + 0.34) % 1, ex = b.x + Math.sin(i * 2.4 + s.from) * 24, ey = b.y + Math.cos(i * 2.4 + s.from) * 17 - 4;
+        g.globalAlpha = 1 - q; g.fillStyle = '#ff9a3c'; g.beginPath(); g.arc(ex, ey, (5 + q * 13) * ui, 0, 7); g.fill(); g.fillStyle = '#fff2b0'; g.beginPath(); g.arc(ex, ey, 7 * (1 - q) * ui, 0, 7); g.fill(); g.globalAlpha = 1;
+      }
+    }
     // 교전 표시
     for (const b of S.battles) {
       if (vis && !vis.has(b.prov)) continue;
@@ -224,7 +235,7 @@ export class MapView {
     g.fillStyle = UNIT[d.side]; g.fillRect(x, y, w, h);
     const sw = 21 * ui, sh = 14 * ui, sx = x + 3.5 * ui, sy = y + (h - sh) / 2;
     g.fillStyle = UNIT_L[d.side]; g.fillRect(sx, sy, sw, sh); g.strokeStyle = INK; g.lineWidth = 1.3 * ui; g.beginPath();
-    if (d.kind === 'inf') { g.moveTo(sx, sy); g.lineTo(sx + sw, sy + sh); g.moveTo(sx + sw, sy); g.lineTo(sx, sy + sh); } else g.ellipse(sx + sw / 2, sy + sh / 2, sw * 0.36, sh * 0.29, 0, 0, 7);
+    if (d.kind === 'inf') { g.moveTo(sx, sy); g.lineTo(sx + sw, sy + sh); g.moveTo(sx + sw, sy); g.lineTo(sx, sy + sh); } else if (d.kind === 'art') { g.fillStyle = INK; g.arc(sx + sw / 2, sy + sh / 2, 3.6 * ui, 0, 7); g.fill(); g.beginPath(); } else g.ellipse(sx + sw / 2, sy + sh / 2, sw * 0.36, sh * 0.29, 0, 0, 7);
     g.rect(sx, sy, sw, sh); g.stroke();
     g.fillStyle = '#fff8e2'; g.font = `700 ${12 * ui}px ${FONT}`; g.textAlign = 'center'; g.fillText(String(d.num), x + w - 6.2 * ui, y + h / 2 + 0.5);
     const bar = (i: number, v: number, c: string) => { g.fillStyle = '#4b4a3a'; g.fillRect(x, y + h + (0.8 + i * 3.2) * ui, w, 2.6 * ui); g.fillStyle = c; g.fillRect(x, y + h + (0.8 + i * 3.2) * ui, (w * v) / 100, 2.6 * ui); };
@@ -235,6 +246,6 @@ export class MapView {
 }
 export const fightNote = (S: State, d: Div) => {
   const b = battleOf(S, d.id);
-  return b ? (b.atk.includes(d.id) ? '공격 중' : '방어 중') : d.moveTo >= 0 ? '이동 중' : d.dig > 0.6 ? '참호 구축' : '대기';
+  return b ? (b.atk.includes(d.id) ? '공격 중' : '방어 중') : d.moveTo >= 0 ? '이동 중' : d.gun ? '포격 중' : d.dig > 0.6 ? '참호 구축' : '대기';
 };
 export const nameOf = divLabel;

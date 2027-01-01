@@ -1,7 +1,7 @@
 import { runBots } from './bots';
 import { pick, rand, range } from './rng';
 import { modeOf, modeWith } from './modes';
-import { airMax, armyOf, capOf, cleanRules, isArmor, prodRate, tplCap, tplOf } from './rules';
+import { airMax, armyOf, capOf, cleanRules, isArmor, kindOfTpl, prodRate, tplCap, tplOf } from './rules';
 import { CMD_NAMES, SPARE_NAMES, josa } from './text';
 import type { BotLevel, Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Rules, Seat, Side, SideState, State, WorldMap } from './types';
 
@@ -23,7 +23,7 @@ export const playerOf = (S: State, id: string) => S.players.find((p) => p.id ===
 /** 봇 난이도는 사람이 없는 편에만 적용한다. 우리 편 봇은 늘 보통이다. */
 export const botLevel = (S: State, side: Side): BotLevel => (S.level === 1 || S.players.some((p) => S.team[p.side] === S.team[side]) ? 1 : S.level);
 export const skillOf = (S: State, seat: Seat) => (seat.human ? seat.skill : Math.max(0.05, Math.min(1, seat.skill + [-0.2, 0, 0.3][botLevel(S, seat.side)])));
-export const divLabel = (d: Div) => `제${d.num}${d.kind === 'armor' ? '기갑' : ''}사단`;
+export const divLabel = (d: Div) => `제${d.num}${{ inf: '', armor: '기갑', art: '포병' }[d.kind]}사단`;
 export const clock = (h: number) => {
   const t = h + START_HOUR;
   return { day: Math.floor(t / 24) + 1, hour: t % 24 };
@@ -129,7 +129,7 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
     const lead = spots2.filter((i) => i < half).length, zip = Array.from({ length: Math.max(lead, order.length - lead) }, (_, i) => [i < lead ? order[i] : -1, order[lead + i] ?? -1]).flat().filter((i) => i >= 0);
     rest.forEach((k, i) => { types[zip[i]] = k; });
     for (let i = 0; i < divN; i++) {
-      const corps = (i < half ? 0 : 1) as CorpsNo, tpl = types[i], kind = isArmor(army[tpl]) ? 'armor' : 'inf', full = tplCap(army[tpl]);
+      const corps = (i < half ? 0 : 1) as CorpsNo, tpl = types[i], kind = kindOfTpl(army[tpl]), full = tplCap(army[tpl]);
       divs.push({
         id: divs.length, side, corps, num: i + 1, kind, tpl, seat: sit('D', i), loc: spots[i],
         men: Math.round(full[0] * 0.95), tanks: Math.round(full[1] * (kind === 'armor' ? 0.75 : 0.4)), guns: Math.round(full[2] * 0.68), org: 90, dig: mode.holdout === side ? 0.8 : 0.3,
@@ -210,6 +210,8 @@ export function upgrade(raw: unknown): State | null {
     if (!Array.isArray(o.players)) return null;
     const S = { level: 1, ...o } as unknown as State;
     if (S.rules) S.rules = cleanRules(S.rules, S.mode, S.world);
+    // 포병사단이 따로 없던 때의 저장
+    for (const d of S.divs) if (d.kind === 'inf' && S.rules) d.kind = kindOfTpl(tplOf(S, d));
     return S;
   }
   if (o.v !== 1 || !o.player) return null;
@@ -314,17 +316,56 @@ export function apply(S: State, M: WorldMap, seat: number, cmd: Cmd): Result {
       const path = findPath(S, M, d!.side, d!.loc, cmd.target);
       if (!path.length) return no('갈 수 있는 길이 없습니다.');
       if (d!.moveTo !== path[0]) { d!.moveTo = path[0]; d!.prog = 0; }
-      d!.path = path.slice(1);
+      d!.path = path.slice(1); d!.gun = null;
       return yes(`${josa(tp!.name, '으로')} 이동합니다.`);
     }
     case 'halt':
       if (!ownDiv) return no('사단은 사단장만 직접 움직입니다.');
+      d!.gun = null;
       return halt(d!);
+    case 'shell': {
+      if (!ownDiv && !ownCorps && me.level !== 'S') return no('예하 사단에만 포격을 명령할 수 있습니다.');
+      if (!cmd.on) { d!.gun = null; return yes('포격을 멈췄습니다.'); }
+      const why = cantShell(S, M, d!, cmd.prov);
+      if (why) return no(why);
+      d!.gun = { to: cmd.prov, man: me.human };
+      return yes(`${josa(divLabel(d!), '이')} ${josa(tp!.name, '을')} 포격합니다.`);
+    }
   }
 }
 function halt(d: Div): Result {
   d.moveTo = -1; d.prog = 0; d.path = [];
   return yes('정지하고 참호를 팝니다.');
+}
+
+/** 포격에 필요한 포와, 다시 쏘기까지 걸리는 시간 */
+export const SHELL_GUNS = 10, SHELL_GAP = 12;
+/** 이 사단이 그 지역을 포격할 수 없는 까닭. 할 수 있으면 빈 글 */
+export function cantShell(S: State, M: WorldMap, d: Div, to: number): string {
+  if (!M.provs[d.loc].adj.includes(to) || M.provs[to].sea.includes(d.loc)) return '포가 닿지 않는 곳입니다.';
+  if (!enemiesAt(S, to, d.side).length) return '그곳에는 적이 없습니다.';
+  if (d.guns < SHELL_GUNS) return `포가 모자랍니다. ${SHELL_GUNS}문은 있어야 합니다.`;
+  if (d.moveTo >= 0) return '움직이는 중에는 포를 쏠 수 없습니다.';
+  return d.supplied ? '' : '보급이 끊겨 포탄이 없습니다.';
+}
+/** 한 번 쏠 때의 세기. 포를 가득 채운 포병사단이 1에 가깝다. */
+export const shellPower = (S: State, d: Div) => (d.guns / 40) * (0.85 + 0.3 * skillOf(S, seatOfDiv(S, d)));
+/** 표적을 정해 둔 사단은 12시간마다 쏜다. 참호를 부수고 조직력을 깎지만 포격만으로 적을 무너뜨리지는 못한다. */
+function shelling(S: State, M: WorldMap) {
+  if (S.shells?.length) S.shells = S.shells.filter((x) => S.hour - x.h < 3);
+  for (const d of S.divs) {
+    if (!d.gun) continue;
+    if (!d.alive || cantShell(S, M, d, d.gun.to)) { d.gun = null; continue; }
+    if (S.hour < (d.gunAt ?? 0) || isFighting(S, d)) continue;
+    const to = d.gun.to, k = shellPower(S, d);
+    d.gunAt = S.hour + SHELL_GAP; d.guns = Math.max(0, d.guns - 0.6);
+    for (const e of enemiesAt(S, to, d.side)) {
+      e.org = Math.max(Math.min(e.org, 25), e.org - 7 * k); e.dig = Math.max(0, e.dig - 0.3 * k); e.men = Math.max(5, e.men - 0.8 * k);
+      if (S.players.some((p) => p.div === e.id) && S.hour >= (e.hitAt ?? 0)) { e.hitAt = S.hour + 48; radio(S, e, `적 포격을 받고 있습니다. 참호가 무너지고 있습니다.`); }
+    }
+    (S.shells ??= []).push({ from: d.loc, to, side: d.side, h: S.hour });
+    if (S.battles.some((b) => b.prov === to && !hostile(S, b.atkSide, d.side))) credit(S, d, 1);
+  }
 }
 
 export function strike(S: State, M: WorldMap, side: Side, prov: number): Result {
@@ -347,6 +388,7 @@ export function step(S: State, M: WorldMap) {
   S.hour++;
   supply(S, M);
   runBots(S, M);
+  shelling(S, M);
   fight(S, M);
   march(S, M);
   recover(S, M);
@@ -434,7 +476,7 @@ export function retreat(S: State, M: WorldMap, d: Div, b: Pick<Battle, 'prov' | 
     .map((n) => ({ n, s: M.provs[n].adj.filter((k) => !ours(S, k, d.side)).length + friendsAt(S, n, d.side).length }))
     .sort((a, c) => a.s - c.s);
   const from = M.provs[d.loc];
-  halt(d); d.dig = 0;
+  halt(d); d.dig = 0; d.gun = null;
   // 포위된 채 거듭 무너지면 더 물러설 곳이 없다.
   if (!opts.length || (!d.supplied && d.outH > 0 && S.hour - (d.fled ?? -99) < 24)) { destroy(S, M, d, b.atk); return; }
   d.fled = S.hour;
@@ -444,7 +486,7 @@ export function retreat(S: State, M: WorldMap, d: Div, b: Pick<Battle, 'prov' | 
 }
 
 function destroy(S: State, M: WorldMap, d: Div, by: number[]) {
-  d.alive = false; d.rebuildAt = S.hour + 96; d.order = null;
+  d.alive = false; d.rebuildAt = S.hour + 96; d.order = null; d.gun = null;
   log(S, { kind: 'front', prov: d.loc, text: `${short(S, d.side)} ${josa(divLabel(d), '이')} ${M.provs[d.loc].name}에서 포위되어 항복했습니다.` });
   for (const id of by) credit(S, S.divs[id], 15);
 }

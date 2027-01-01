@@ -83,8 +83,9 @@ function soldier(g: CanvasRenderingContext2D, u: Unit, n: number, me: boolean, m
   const kick = t - u.lastShot < 0.07 ? -2.5 : 0;
   g.beginPath(); g.moveTo(1, 8); g.lineTo(9 + kick, 4); g.moveTo(1, -7); g.lineTo(15 + kick, 1.5); g.stroke();
   g.strokeStyle = '#231f19'; g.lineWidth = u.cls === 'mg' ? 3.6 : 2.5; g.lineCap = 'butt';
-  g.beginPath(); g.moveTo(4 + kick, 3.5); g.lineTo((u.cls === 'at' ? 20 : 25) + kick, 3); g.stroke();
+  g.beginPath(); g.moveTo(4 + kick, 3.5); g.lineTo((u.cls === 'at' ? 20 : u.cls === 'mortar' ? 16 : 25) + kick, 3); g.stroke();
   g.strokeStyle = '#6e4a2b'; g.lineWidth = 3; g.beginPath(); g.moveTo(2 + kick, 3.6); g.lineTo(13 + kick, 3.3); g.stroke();
+  if (u.cls === 'mortar') { g.fillStyle = '#2b2d22'; g.fillRect(-16, -9, 5, 18); g.strokeStyle = '#5c6147'; g.lineWidth = 6; g.beginPath(); g.moveTo(-14, -7); g.lineTo(-9, 9); g.stroke(); }
   if (u.cls === 'at') { g.strokeStyle = '#4d5138'; g.lineWidth = 4.5; g.beginPath(); g.moveTo(-15, -6); g.lineTo(9, -6); g.stroke(); }
   g.fillStyle = COAT_D[n]; g.beginPath(); g.arc(0, 0, 6.6, 0, 7); g.fill();
   g.fillStyle = HELM[n]; g.beginPath(); g.arc(-0.6, -0.8, 5.4, 0, 7); g.fill();
@@ -132,7 +133,7 @@ function goal(b: Battle, h: Human, p: Unit): Pos {
   if (b.s.kind === 'siege' && b.f.gate && !b.breached && b.zone > 0 && h.side === b.s.attacker) return b.f.gate;
   return b.cur;
 }
-export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasElement, cam: Cam, W: number, H: number, dpr: number, aim: Pos | null, hu: number) {
+export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasElement, cam: Cam, W: number, H: number, dpr: number, aim: Pos | null, hu: number, lob: Pos | null = null) {
   const f = b.f, h = b.humans[hu], p = b.body(hu), nat = [b.s.sides[0].nation, b.s.sides[1].nation];
   if (!h || !p) return;
   const me = h.side, control = b.s.kind === 'control', ambush = b.s.kind === 'ambush';
@@ -213,6 +214,13 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
     g.fillStyle = '#5f5547'; g.fillRect(q.x, q.y, q.w, q.h); g.fillStyle = '#c0b296'; g.fillRect(q.x, q.y, Math.max(3, q.w - 4), Math.max(3, q.h - 4));
   }
   for (const n of b.nades) {
+    if (n.lob) {
+      // 떨어질 자리는 우리 것이면 내내, 적 것이면 떨어지기 직전에 보인다.
+      const k = Math.min(1, n.t / n.dur), up = Math.sin(k * Math.PI) * 150, c = n.side === me ? '#ffd23e' : '#ff5a36';
+      if (vis(n.tx, n.ty) && (n.side === me || n.dur - n.t < 1.3)) { g.strokeStyle = c; g.lineWidth = 2.5; g.setLineDash([7, 6]); g.beginPath(); g.arc(n.tx, n.ty, 68 - 34 * k, 0, 7); g.stroke(); g.setLineDash([]); }
+      if (vis(n.x, n.y)) { g.fillStyle = 'rgba(20,18,10,.35)'; g.beginPath(); g.ellipse(n.x + 3, n.y + 4, 5, 3.5, 0, 0, 7); g.fill(); g.fillStyle = '#262a1c'; g.beginPath(); g.ellipse(n.x, n.y - up, 4 + up / 50, 6 + up / 40, 0, 0, 7); g.fill(); }
+      continue;
+    }
     const up = Math.sin(Math.min(1, n.t / (n.dur * 0.62)) * Math.PI) * 26;
     g.fillStyle = 'rgba(20,18,10,.35)'; g.beginPath(); g.arc(n.x + 3, n.y + 4, 4, 0, 7); g.fill();
     g.fillStyle = '#2f3323'; g.beginPath(); g.arc(n.x, n.y - up, 4.5, 0, 7); g.fill();
@@ -249,8 +257,9 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
     g.globalAlpha = 1; g.fillStyle = '#4e3a24'; if (near) { g.beginPath(); g.arc(k.x, k.y, k.r, 0, 7); g.fill(); }
   }
   for (const s of b.incoming) {
-    g.strokeStyle = s.side === me ? '#ffd23e' : '#ff5a36'; g.lineWidth = 3; g.setLineDash([10, 8]); g.beginPath(); g.arc(s.x, s.y, 120, 0, 7); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = s.side === me ? '#ffd23e' : '#ff5a36'; g.lineWidth = 3; g.setLineDash([10, 8]); g.beginPath(); g.arc(s.x, s.y, s.gun ? 100 : 120, 0, 7); g.stroke(); g.setLineDash([]);
   }
+  if (lob) { g.strokeStyle = p.special > 0 ? '#ffd23e' : '#b9b39a'; g.lineWidth = 2; g.setLineDash([4, 7]); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(lob.x, lob.y); g.stroke(); g.setLineDash([]); g.beginPath(); g.arc(lob.x, lob.y, 30, 0, 7); g.moveTo(lob.x - 7, lob.y); g.lineTo(lob.x + 7, lob.y); g.moveTo(lob.x, lob.y - 7); g.lineTo(lob.x, lob.y + 7); g.stroke(); }
   if (b.mark) {
     const m = b.mark, r = m.r + Math.sin(b.t * 5) * 3;
     g.strokeStyle = '#20231a'; g.lineWidth = 7; g.beginPath(); g.arc(m.x, m.y, r, 0, 7); g.stroke(); g.strokeStyle = '#ffd23e'; g.lineWidth = 4; g.stroke();

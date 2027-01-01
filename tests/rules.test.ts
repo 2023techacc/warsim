@@ -3,7 +3,7 @@ import { baseQuick, cleanQuick, quickSetup, withQuick } from '../src/sim/bridge'
 import { newPlayer, newState, step, takeSeat, upgrade } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
 import { MODES } from '../src/sim/modes';
-import { BASE, PRESETS, baseRules, capOf, cleanRules, divCount, tplCap } from '../src/sim/rules';
+import { BASE, PRESETS, baseRules, capOf, cleanRules, divCount, fill, tplCap } from '../src/sim/rules';
 import type { ModeId, Rules } from '../src/sim/types';
 import { Battle } from '../src/tac/sim';
 import type { TacKind, TSide } from '../src/tac/types';
@@ -19,7 +19,7 @@ describe('전쟁 세부 설정', () => {
       const { S: a } = run(7, m.id, null, 300), { S: b } = run(7, m.id, baseRules(m.id), 300);
       delete b.rules; expect(b).toEqual(a);
     }
-    expect(BASE.map(tplCap)).toEqual([[100, 10, 24], [100, 45, 14]]);
+    expect(BASE.map(tplCap)).toEqual([[100, 10, 24], [100, 45, 14], [100, 0, 34]]);
   });
   test('사단 수, 편제, 생산, 기간이 그대로 반영된다', () => {
     const r = baseRules('classic');
@@ -43,7 +43,7 @@ describe('전쟁 세부 설정', () => {
   }, 60000);
   test('미리 만든 편제는 어느 것을 골라도 크게 불리하지 않다', () => {
     for (const p of PRESETS.slice(1)) {
-      let w = 0; for (let i = 0; i < 64; i++) { const r = baseRules('classic'); r.nations[i % 2].army = r.nations[i % 2].army.map((u, k) => ({ ...p.tpl[k], n: u.n })); if (run(i * 53 + 1, 'classic', r).S.winner === i % 2) w++; }
+      let w = 0; for (let i = 0; i < 64; i++) { const r = baseRules('classic'); r.nations[i % 2].army = fill(p, 8, 2); if (run(i * 53 + 1, 'classic', r).S.winner === i % 2) w++; }
       expect(w / 64, p.name).toBeGreaterThan(0.3); expect(w / 64, p.name).toBeLessThan(0.7);
     }
   }, 60000);
@@ -68,7 +68,8 @@ describe('전쟁 세부 설정', () => {
     const c = cfg(), go = (v: string) => Object.assign(c, editRules(c, v, null) ?? {});
     go('0.u.0.n:1'); expect(c.rules).toBe(null);
     go('on'); go('0.u.0.n:1'); go('0.u.1.arm:1'); go('1.prod:-25'); go('days:2'); go('0.staff=2'); go('1.preset=art');
-    expect(c.rules).toMatchObject({ days: 42, nations: [{ staff: 2, army: [{ n: 7 }, { arm: 5 }] }, { prod: 75, army: PRESETS[3].tpl }] });
+    expect(c.rules).toMatchObject({ days: 42, nations: [{ staff: 2, army: [{ n: 6 }, { arm: 5 }, { art: 3, n: 1 }] }, { prod: 75, army: fill(PRESETS[3], 8, 2) }] });
+    go('0.del.2'); go('0.u.0.n:1');
     go('0.add'); go('0.u.2.n:3'); expect(c.rules!.nations[0].army.map((u) => u.n)).toEqual([7, 2, 4]); go('0.del.1'); expect(c.rules!.nations[0].army.map((u) => u.n)).toEqual([7, 4]);
     for (let i = 0; i < 30; i++) go('0.u.0.n:1'); expect(divCount('classic', c.rules, 0)).toBe(20);
     for (let i = 0; i < 9; i++) go('0.add'); expect(c.rules!.nations[0].army).toHaveLength(5);
@@ -83,8 +84,8 @@ describe('바로 전투 세부 설정', () => {
     for (const k of kinds) for (const a of [0, 1] as TSide[]) {
       const t = quickSetup(k, 'forest', a, 5), { time, ...u } = withQuick(quickSetup(k, 'forest', a, 5), baseQuick(k, a));
       expect(u).toEqual(t); expect(time).toBe(new Battle(t).time);
-      const q = cleanQuick({ time: 400, sides: [{ tickets: 90, tanks: 4, strikes: 5, skill: 2 }, { tickets: 0, tanks: 4, strikes: 0, skill: 0 }] }, k, a), b = new Battle(withQuick(quickSetup(k, 'forest', a, 5), q));
-      expect(b.time).toBe(400); expect(b.tickets).toEqual([90, 0]); expect(b.strikes).toEqual([5, 0]);
+      const q = cleanQuick({ time: 400, sides: [{ tickets: 90, tanks: 4, strikes: 5, shells: 7, skill: 2 }, { tickets: 0, tanks: 4, strikes: 0, shells: 0, skill: 0 }] }, k, a), b = new Battle(withQuick(quickSetup(k, 'forest', a, 5), q));
+      expect(b.time).toBe(400); expect(b.tickets).toEqual([90, 0]); expect(b.strikes).toEqual([5, 0]); expect(b.shells).toEqual([7, 0]);
       for (const s of [0, 1]) { const n = b.tanks.filter((x) => x.side === s && !x.truck); expect(n.length).toBe(k === 'raid' || k === 'ambush' || (k === 'landing' && s === a) ? 0 : 4); expect(new Set(n.map((x) => x.y)).size).toBe(n.length); }
       for (let i = 0; i < 120 * 30 && !b.over; i++) b.update(1 / 30);
     }

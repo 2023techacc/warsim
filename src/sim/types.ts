@@ -31,13 +31,16 @@ export interface Seat {
   name: string; aggr: number; loyal: number; skill: number; human: boolean;
 }
 export interface DivOrder { kind: 'attack' | 'hold'; target: number; since: number }
+/** 보병, 기갑, 포병사단 */
+export type DivKind = 'inf' | 'armor' | 'art';
 export interface Div {
-  id: number; side: Side; corps: CorpsNo; num: number; kind: 'inf' | 'armor'; /** 편제 번호 */ tpl?: number; seat: number;
+  id: number; side: Side; corps: CorpsNo; num: number; kind: DivKind; /** 편제 번호 */ tpl?: number; seat: number;
   loc: number; men: number; tanks: number; guns: number; org: number; dig: number;
   supplied: boolean; outH: number; cutUntil: number;
   moveTo: number; prog: number; path: number[];
   order: DivOrder | null; excuse: string; pressedUntil: number;
   alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number; /** 마지막으로 밀려난 시각 */ fled?: number;
+  /** 포격 중인 이웃 지역. man이면 사람이 정한 표적이라 봇이 바꾸지 않는다. */ gun?: { to: number; man: boolean } | null; /** 다음에 쏠 수 있는 시각 */ gunAt?: number; /** 포격당했다는 보고를 다시 할 시각 */ hitAt?: number;
 }
 export interface Objective { target: number; stance: 'attack' | 'defend' }
 /** 어려움 봇의 작전 */
@@ -81,7 +84,7 @@ export interface State {
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
   owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];
-  battles: Battle[]; log: LogItem[]; logId: number;
+  battles: Battle[]; /** 방금 쏜 포격. 화면에 그리는 데만 쓴다. */ shells?: { from: number; to: number; side: Side; h: number }[]; log: LogItem[]; logId: number;
   players: Player[]; /** 이긴 편(team). 무승부는 -1 */ winner: number | null; endReason: string;
 }
 export type Cmd =
@@ -94,4 +97,6 @@ export type Cmd =
   | { t: 'press'; div: number }
   | { t: 'order'; div: number; kind: 'attack' | 'hold'; target: number }
   | { t: 'move'; div: number; target: number }
-  | { t: 'halt'; div: number };
+  | { t: 'halt'; div: number }
+  /** 이웃 지역을 계속 포격하거나 그만둔다. */
+  | { t: 'shell'; div: number; prov: number; on: boolean };

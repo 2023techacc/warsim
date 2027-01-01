@@ -1,18 +1,15 @@
 import { baseQuick, cleanQuick, type QuickRules } from '../sim/bridge';
 import { modeOf } from '../sim/modes';
-import { BASE, PRESETS, UNIT_MAX, baseRules, cleanRules, isArmor } from '../sim/rules';
-import type { Rules, Tpl, Unit } from '../sim/types';
+import { PRESETS, UNIT_MAX, baseRules, cleanRules, fill, isArmor, type Preset } from '../sim/rules';
+import type { Rules, Unit } from '../sim/types';
 import type { Cfg } from './session';
 import { refit } from './worldEdit';
 
 /** 세부 설정에서 보고 있는 나라 */
 export const view = { tab: 0 };
-/** 보병과 기갑 편제를 한꺼번에 바꾼다. 사단 수는 그대로 둔다. */
-const preset = (army: Unit[], t: [Tpl, Tpl]): Unit[] => {
-  const arm = army.filter(isArmor).reduce((a, u) => a + u.n, 0), all = army.reduce((a, u) => a + u.n, 0);
-  return [{ ...t[0], n: all - arm }, { ...t[1], n: arm }];
-};
-export const isPreset = (army: Unit[], t: [Tpl, Tpl]) => JSON.stringify(preset(army, t)) === JSON.stringify(army);
+/** 편제를 한꺼번에 바꾼다. 전체 사단 수와 기갑사단 수는 그대로 둔다. */
+const preset = (army: Unit[], p: Preset): Unit[] => fill(p, army.reduce((a, u) => a + u.n, 0), army.filter(isArmor).reduce((a, u) => a + u.n, 0));
+export const isPreset = (army: Unit[], p: Preset) => JSON.stringify(preset(army, p)) === JSON.stringify(army);
 /** 단추 하나를 누른 결과. 화면만 바뀌면 null */
 export function editRules(c: Cfg, v: string, saved: unknown): { rules: Rules | null } | null {
   if (v === 'off') return { rules: null };
@@ -25,7 +22,7 @@ export function editRules(c: Cfg, v: string, saved: unknown): { rules: Rules | n
     const [i, k, u, f] = path.split('.'), n = R.nations[Number(i)], t = n?.army[Number(u)];
     if (!n) return null;
     if (k === 'same') R.nations = R.nations.map(() => structuredClone(n));
-    else if (k === 'preset') n.army = preset(n.army, PRESETS.find((p) => p.id === arg)?.tpl ?? BASE);
+    else if (k === 'preset') n.army = preset(n.army, PRESETS.find((p) => p.id === arg) ?? PRESETS[0]);
     else if (k === 'add') { if (n.army.length < UNIT_MAX) n.army.push({ inf: 4, arm: 2, art: 2, n: 1 }); }
     else if (k === 'del') { if (n.army.length > 1) n.army.splice(Number(u), 1); }
     else if (k === 'u' && t) t[f as keyof Unit] += by;
@@ -40,7 +37,7 @@ export function editQuick(c: Cfg, v: string): { qrules: QuickRules | null } {
   const [i, k] = path.split('.'), s = R.sides[Number(i)];
   if (path === 'time') R.time += by;
   else if (s && k === 'skill') s.skill = by;
-  else if (s && (k === 'tickets' || k === 'tanks' || k === 'strikes')) s[k] += by;
+  else if (s && (k === 'tickets' || k === 'tanks' || k === 'strikes' || k === 'shells')) s[k] += by;
   return { qrules: cleanQuick(R, c.tac, c.attacker) };
 }
 /** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. */

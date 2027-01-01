@@ -1,4 +1,4 @@
-import { PROMOTE_AT, RANKS, RANK_AT, battleOf, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
+import { PROMOTE_AT, RANKS, RANK_AT, battleOf, cantShell, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
 import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
 import { LEVELS, modeOf } from '../sim/modes';
 import { OPS_NAME } from '../sim/ops';
@@ -144,16 +144,28 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     const sea = p.div >= 0 && S.divs[p.div].alive && a.sea.includes(S.divs[p.div].loc);
     const info = `<p><b>${a.name}</b> ${short(S, S.owner[q])} 땅, ${TERRAIN_NAME[a.terrain]}${a.vp ? `, 도시 점수 ${a.vp}` : ''}. ${!see ? '시야 밖입니다.' : foes.length ? `적 사단 ${foes.length}개, ${est < 90 * foes.length ? '약해 보입니다.' : est < 145 * foes.length ? '보통입니다.' : '강해 보입니다.'}` : pals.length ? `아군 사단 ${pals.length}개.` : enemy ? '비어 있는 적 지역입니다.' : '아군 지역입니다.'}${sea ? ' 바다를 건너야 해서 느리고 불리합니다.' : ''}</p>`;
     const btn: string[] = [];
+    // 이 지역을 쏠 수 있는 사단. 군단장과 총사령관은 한꺼번에 시킨다.
+    const reach = S.divs.filter((d) => d.alive && d.side === p.side && M.provs[d.loc].adj.includes(q) && (lv === 'S' || (lv === 'C' ? d.corps === S.seats[p.seat].idx : d.id === p.div)));
+    const ready = reach.filter((d) => !cantShell(S, M, d, q) && !(d.gun?.to === q && d.gun.man)), firing = reach.filter((d) => d.gun?.to === q && d.gun.man);
+    const guns = (one: boolean) => {
+      if (!foes.length || !reach.length) return '';
+      if (!ready.length && firing.length) return '<button data-k="cease">포격 중지</button>';
+      if (ready.length) return `<button data-k="shell">포격${one ? '' : ` (사단 ${ready.length}개)`}</button>`;
+      return one ? `<button disabled>포격</button><span class="note">${cantShell(S, M, reach[0], q)}</span>` : '';
+    };
     if (lv === 'S') {
       for (const c of [0, 1]) btn.push(`<button class="go" data-obj="${c}">${c + 1}군단 ${enemy ? '점령 목표로' : '사수 지점으로'}</button>`);
       if (foes.length) btn.push(`<button data-k="air"${S.sides[p.side].air ? '' : ' disabled'}>폭격 (${S.sides[p.side].air})</button>`);
+      btn.push(guns(false));
     } else if (lv === 'C') {
       if (view.picked.size) btn.push(`<button class="go" data-k="order">${enemy ? '공격 명령' : '방어 명령'}</button>`);
       else btn.push('<span class="note">먼저 사단을 고르십시오.</span>');
+      btn.push(guns(false));
       if (foes.length) btn.push('<button data-k="askair">폭격 요청</button>');
     } else if (lv === 'D') {
       const d = S.divs[p.div];
       if (d.alive) btn.push(d.loc === q ? '<button class="go" data-k="halt">정지, 참호 파기</button>' : `<button class="go" data-k="move">${foes.length ? '공격' : '이동'}</button>`);
+      btn.push(guns(true));
       if (foes.length) btn.push('<button data-k="askair">폭격 요청</button>');
     }
     return `<div>${info}<div class="row">${btn.join('')}<button data-k="close">닫기</button></div></div>`;
@@ -175,9 +187,9 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       const desc = m.id === 'custom' ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ''}` : m.desc;
       const t: Record<Role, string> = {
         soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? '' : '기다리기 지루하면 빨리감기를 쓰거나 '}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다.`,
-        D: '지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.',
+        D: '지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 포가 10문 넘으면 이웃한 적을 포격해 참호를 먼저 부술 수 있습니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.',
         C: '카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.',
-        S: '지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다.',
+        S: '지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다.',
       };
       return `<h2>${m.name}, ${roleName(lv)}</h2><p>${desc}</p><p>${t[lv]}</p>
         <p>${hold ? `공격 쪽은 ${days}일 안에 수도를 빼앗아야 합니다.` : S.names.length === 2 ? `적 수도를 점령하거나 적의 도시 대부분을 빼앗으면 이깁니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.` : `수도를 잃은 나라는 항복하고 땅은 점령국이 가져갑니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.`}</p>
@@ -279,6 +291,13 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       case 'move': cmd({ t: 'move', div: p!.div, target: q }); view.sel = -1; break;
       case 'halt': cmd({ t: 'halt', div: p!.div }); view.sel = -1; break;
       case 'air': cmd({ t: 'air', prov: q }); break;
+      case 'shell': case 'cease': {
+        const on = d.k === 'shell', lv = playerLevel(S, p!);
+        const ds = S.divs.filter((x) => x.alive && x.side === p!.side && (lv === 'S' || (lv === 'C' ? x.corps === S.seats[p!.seat].idx : x.id === p!.div)) && (on ? !cantShell(S, M, x, q) && !(x.gun?.to === q && x.gun.man) : x.gun?.to === q));
+        for (const x of ds) cmd({ t: 'shell', div: x.id, prov: q, on });
+        if (ds.length > 1) toast(on ? `사단 ${ds.length}개가 ${josa(M.provs[q].name, '을')} 포격합니다.` : '포격을 멈췄습니다.');
+        break;
+      }
       case 'askair': cmd({ t: 'askAir', prov: q }); break;
       case 'order': {
         const n = view.picked.size;

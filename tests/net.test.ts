@@ -9,8 +9,8 @@ vi.mock('../src/net/link', () => ({
   enterRoom: async () => {
     const mk = (): Link => ({ send() {}, close() {}, onMsg() {}, onClose() {}, seen: performance.now() });
     const a = mk(), b = mk();
-    a.send = (m) => { const s = JSON.stringify(m); bytes += s.length; b.onMsg(JSON.parse(s)); };
-    b.send = (m) => a.onMsg(JSON.parse(JSON.stringify(m)));
+    a.send = (m) => { const s = JSON.stringify(m); bytes += s.length; b.seen = performance.now(); b.onMsg(JSON.parse(s)); };
+    b.send = (m) => { a.seen = performance.now(); a.onMsg(JSON.parse(JSON.stringify(m))); };
     wires.push({ cut() { a.onClose(); } });
     door!(a);
     return b;
@@ -63,6 +63,11 @@ test('같은 전장에서 싸우고, 손님 화면이 방장의 전투를 따라
   h.startQuick();
   run([h, g], 6.5);
   expect(gu.battle).toHaveBeenCalledTimes(1);
+  expect(g.b!.shells).toEqual(h.b!.shells); // 손님이 부른 포격이 방장의 전장에 떨어진다.
+  expect(h.b!.body(1)!.alive).toBe(true);
+  g.input({ ...IDLE, ax: 300, ay: 300, shell: true }); run([h, g], 0.2);
+  expect(h.b!.shells[1]).toBe(2); expect(g.b!.shells).toEqual(h.b!.shells); expect(g.b!.incoming.some((i) => i.gun)).toBe(true);
+  g.act({ t: 'cls', cls: 'mortar' }); run([h, g], 0.2); expect(h.b!.humans[1].cls).toBe('mortar');
   const me = () => h.b!.body(1)!, x0 = me().x;
   bytes = 0;
   run([h, g], 4, () => g.input({ ...IDLE, mx: -1, ax: 0, ay: 0 }));

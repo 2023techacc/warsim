@@ -22,7 +22,7 @@ function yard(): Field {
 }
 const SETUP: TacSetup = {
   kind: 'assault', seed: 11, terrain: 'plain', place: '훈련장', prov: -1, attacker: 0, trench: 0, night: false, atk: [], def: [], op: 'drill',
-  sides: [0, 1].map((i) => ({ label: i ? '가상 적군' : '훈련병', nation: i, short: i ? '적군' : '아군', tickets: 0, skill: i ? 0.2 : 0.8, tanks: 0, strikes: 0, ammo: 1, bot: i ? 0 : 1 })) as TacSetup['sides'],
+  sides: [0, 1].map((i) => ({ label: i ? '가상 적군' : '훈련병', nation: i, short: i ? '적군' : '아군', tickets: 0, skill: i ? 0.2 : 0.8, tanks: 0, strikes: 0, shells: 0, ammo: 1, bot: i ? 0 : 1 })) as TacSetup['sides'],
 };
 
 /** 한 단계씩 조작을 익히는 전투 훈련. 전투 엔진은 실제와 똑같다. */
@@ -44,12 +44,15 @@ export class Drill {
       { title: '장전', pc: 'R로 장전하십시오. 탄이 다 떨어지면 저절로 장전하지만 그동안 쏠 수 없습니다.', touch: '장전 단추를 누르십시오. 탄이 다 떨어지면 저절로 장전하지만 그동안 쏠 수 없습니다.', start: () => { this.me.mag = 2; this.me.reload = 0; }, done: () => this.me.mag === 8 },
       { title: '엄폐', pc: '모래주머니 뒤 금색 원에서 C를 눌러 숙이십시오. 숙이면 덜 맞습니다.', touch: '모래주머니 뒤 금색 원에서 숙이기 단추를 누르십시오. 숙이면 덜 맞습니다.', start: () => { b.mark = { x: 905, y: MID, r: 34 }; this.t = 0; }, done: (dt) => { this.t = at() && this.me.crouch ? this.t + dt : 0; return this.t > 1.2; } },
       { title: '수류탄', pc: '벽 뒤에 적이 숨었습니다. 벽 너머를 조준하고 G로 수류탄을 던지십시오. 다시 C를 누르면 일어섭니다.', touch: '벽 뒤에 적이 숨었습니다. 벽 쪽을 조준하고 투척 단추를 누르십시오. 숙이기를 다시 누르면 일어섭니다.', start: () => { b.mark = { x: 1060, y: MID, r: 34 }; foes([1285, -22], [1285, 24]); }, done: () => { if (at() || this.me.x > 1060) b.mark = null; if (this.me.special < 1 && !b.nades.length) this.me.special = 3; return clear(); } },
-      { title: '폭격 요청', pc: '하사부터는 폭격을 부를 수 있습니다. 적 전차를 조준하고 B를 누르십시오. 가까이 가면 위험합니다.', touch: '하사부터는 폭격을 부를 수 있습니다. 금색 원 안에서 적 전차 쪽을 조준하고 폭격 단추를 누르십시오.', start: () => { b.mark = { x: 1400, y: MID, r: 40 }; b.addTank(1, 1650, MID - 110, false); this.tank = b.tanks[b.tanks.length - 1]; Object.assign(this.tank, { still: true, hp: 130 }); }, done: () => { if (at()) b.mark = null; if (b.strikes[0] < 1 && !b.incoming.length) b.strikes[0] = 1; return this.tank!.hp <= 0; } },
+      { title: '포격 요청', pc: '상병부터는 사단 포병을 부를 수 있습니다. 금색 원에서 모여 있는 적을 조준하고 V를 누르십시오.', touch: '상병부터는 사단 포병을 부를 수 있습니다. 금색 원에서 모여 있는 적 쪽을 조준하고 포격 단추를 누르십시오.',
+        start: () => { b.mark = { x: 1400, y: MID, r: 40 }; b.shells[0] = 1; b.shellCd[0] = 0; this.herd = () => foes([1630, -12], [1665, 14], [1640, 30]); this.herd(); },
+        done: () => { if (at()) b.mark = null; if (b.incoming.length) this.t = -1; if (!clear()) { if (b.shells[0] < 1 && !b.incoming.length) b.shells[0] = 1; return false; } if (this.t === -1) { b.shells[0] = 0; return true; } this.herd(); return false; } },
+      { title: '폭격 요청', pc: '하사부터는 폭격도 부를 수 있습니다. 횟수가 적은 대신 훨씬 셉니다. 적 전차를 조준하고 B를 누르십시오.', touch: '하사부터는 폭격도 부를 수 있습니다. 횟수가 적은 대신 훨씬 셉니다. 금색 원 안에서 적 전차 쪽을 조준하고 폭격 단추를 누르십시오.', start: () => { b.mark = { x: 1400, y: MID, r: 40 }; b.addTank(1, 1650, MID - 110, false); this.tank = b.tanks[b.tanks.length - 1]; Object.assign(this.tank, { still: true, hp: 130 }); }, done: () => { if (at()) b.mark = null; if (b.strikes[0] < 1 && !b.incoming.length) b.strikes[0] = 1; return this.tank!.hp <= 0; } },
       { title: '분대 지휘', pc: '분대원이 합류했습니다. F를 눌러 따르게 하십시오. 한 번 더 누르면 가리킨 곳으로 보냅니다.', touch: '분대원이 합류했습니다. 분대 단추를 눌러 따르게 하십시오. 한 번 더 누르면 가리킨 곳으로 보냅니다.', start: () => { b.mark = null; b.strikes[0] = 0; const m = this.me; this.foes = []; this.mates = [[-60, -40], [-60, 40], [-95, 0], [-30, 75]].map(([x, y]) => b.post(0, 0, Math.max(30, m.x + x), m.y + y, true)); }, done: () => this.h.order.k !== 'auto' },
       { title: '거점 점령', pc: '분대와 함께 깃발 주변의 적을 몰아내고, 원 안에서 버티며 점령하십시오.', touch: '분대와 함께 깃발 주변의 적을 몰아내고, 원 안에서 버티며 점령하십시오.', start: () => { for (const m of this.mates) m.still = false; foes([1960, -50], [1960, 60], [2035, -85], [2070, 20]); for (const u of this.foes) u.still = false; }, done: () => b.zone > 0 },
     ];
   }
-  private mates: Unit[] = [];
+  private mates: Unit[] = []; private herd: () => void = () => {};
   private get h(): Human { return this.b.humans[0]; }
   private get me(): Unit { return this.b.units[this.h.unit]; }
   get total() { return this.steps.length; }

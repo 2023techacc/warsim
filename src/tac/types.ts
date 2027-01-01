@@ -14,7 +14,7 @@ export const KINDS: Record<TacKind, { name: string; desc: string; atk: string; d
   raid: { name: '야간 습격', desc: '소수 정예로 어둠 속 탄약고를 노림', atk: '어둠을 틈타 적 탄약고를 점령하십시오.', def: '적 습격대로부터 탄약고를 지키십시오.' },
 };
 
-export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; ammo: number; bot: BotLevel }
+export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; /** 포격을 부를 수 있는 횟수 */ shells: number; ammo: number; bot: BotLevel }
 export interface TacSetup { /** 직접 정한 제한 시간(초) */ time?: number;
   kind: TacKind; seed: number; terrain: Terrain; place: string; prov: number;
   attacker: TSide; sides: [TacSideSetup, TacSideSetup]; trench: number; night: boolean;
@@ -23,13 +23,17 @@ export interface TacSetup { /** 직접 정한 제한 시간(초) */ time?: numbe
 export interface HumanResult { pid: string; side: TSide; kills: number; deaths: number; captures: number; quit: boolean; won: boolean }
 export interface TacResult { winner: TSide; quit: boolean; losses: [number, number]; humans: HumanResult[] }
 
-export type Cls = 'rifle' | 'mg' | 'at';
-export interface Gun { name: string; mag: number; gap: number; spread: number; dmg: number; reload: number; range: number; special: 'grenade' | 'rocket'; count: number; speed: number }
+export type Cls = 'rifle' | 'mg' | 'at' | 'mortar';
+export const CLASSES: Cls[] = ['rifle', 'mg', 'at', 'mortar'];
+export interface Gun { name: string; mag: number; gap: number; spread: number; dmg: number; reload: number; range: number; special: 'grenade' | 'rocket' | 'mortar'; count: number; speed: number }
 export const GUNS: Record<Cls, Gun> = {
   rifle: { name: '소총병', mag: 8, gap: 0.36, spread: 0.02, dmg: 58, reload: 1.9, range: 680, special: 'grenade', count: 3, speed: 1 },
   mg: { name: '기관총병', mag: 50, gap: 0.095, spread: 0.06, dmg: 27, reload: 3.8, range: 620, special: 'grenade', count: 1, speed: 0.86 },
   at: { name: '대전차병', mag: 20, gap: 0.13, spread: 0.055, dmg: 28, reload: 2, range: 460, special: 'rocket', count: 3, speed: 0.95 },
+  mortar: { name: '박격포병', mag: 8, gap: 0.22, spread: 0.05, dmg: 34, reload: 1.6, range: 400, special: 'mortar', count: 6, speed: 0.9 },
 };
+/** 박격포가 닿는 가장 가까운 곳과 먼 곳. 바로 앞에는 못 쏜다. */
+export const LOB: [number, number] = [130, 640];
 
 export interface Wall { id: number; x: number; y: number; w: number; h: number; tall: boolean; kind: 'wall' | 'sandbag' | 'hedge' | 'log' | 'steel' | 'boat' | 'fort' | 'gate'; hp: number }
 export interface Blob { id: number; x: number; y: number; r: number; kind: 'tree' | 'rock'; cr: number }
@@ -45,23 +49,23 @@ export interface Field {
 export interface Unit {
   id: number; side: TSide; squad: number; cls: Cls; x: number; y: number; vx: number; vy: number; a: number;
   /** 조종하는 사람 번호. 봇은 -1 */ hu: number;
-  hp: number; alive: boolean; respawn: number; mag: number; reload: number; cd: number; special: number; spCd: number;
+  hp: number; alive: boolean; respawn: number; mag: number; reload: number; cd: number; special: number; spCd: number; /** 박격포탄 보충까지 모은 시간 */ supply: number;
   supp: number; crouch: boolean; heat: number; lastHurt: number; lastShot: number; /** 편마다 언제까지 보이는지 */ seen: [number, number]; step: number;
   target: number; tTank: boolean; react: number; burst: number; pause: number; hold: number; think: number;
   path: Pos[]; repath: number; spot: number; flank: boolean; /** 훈련용 허수아비 */ still?: boolean;
 }
 export interface Tank { id: number; side: TSide; truck: boolean; out: boolean; x: number; y: number; a: number; ta: number; hp: number; cd: number; mg: number; target: number; think: number; path: Pos[]; repath: number; seen: [number, number]; still?: boolean }
 export interface Bullet { x: number; y: number; vx: number; vy: number; side: TSide; by: number; dmg: number; left: number; gone: number; skip: Set<number>; rocket: boolean }
-export interface Nade { x: number; y: number; sx: number; sy: number; tx: number; ty: number; t: number; dur: number; side: TSide; by: number }
+export interface Nade { x: number; y: number; sx: number; sy: number; tx: number; ty: number; t: number; dur: number; side: TSide; by: number; /** 박격포탄 */ lob?: boolean }
 export type Fx =
   | { k: 'flash'; x: number; y: number; a: number; t: number }
   | { k: 'boom'; x: number; y: number; r: number; t: number }
   | { k: 'dust'; x: number; y: number; t: number; c: string }
   | { k: 'smoke'; x: number; y: number; t: number; r: number };
-export interface Incoming { x: number; y: number; t: number; n: number; side: TSide }
+export interface Incoming { x: number; y: number; t: number; n: number; side: TSide; /** 포병의 포격. 없으면 폭격기 */ gun?: boolean }
 export interface Corpse { x: number; y: number; a: number; side: TSide; tank?: 1 | 2 }
-export interface Input { mx: number; my: number; ax: number; ay: number; fire: boolean; sprint: boolean; crouch: boolean; reload: boolean; special: boolean; strike: boolean }
-export const IDLE: Input = { mx: 0, my: 0, ax: 0, ay: 0, fire: false, sprint: false, crouch: false, reload: false, special: false, strike: false };
+export interface Input { mx: number; my: number; ax: number; ay: number; fire: boolean; sprint: boolean; crouch: boolean; reload: boolean; special: boolean; strike: boolean; shell: boolean }
+export const IDLE: Input = { mx: 0, my: 0, ax: 0, ay: 0, fire: false, sprint: false, crouch: false, reload: false, special: false, strike: false, shell: false };
 export type SquadOrder = { k: 'auto' } | { k: 'follow' } | { k: 'go'; x: number; y: number };
 export interface Human { pid: string; name: string; side: TSide; rank: number; unit: number; cls: Cls; order: SquadOrder; inp: Input; kills: number; deaths: number; captures: number; quit: boolean; hit: number; /** 들어온 시각 */ since: number }
 /** 화면과 소리가 가져다 쓰는 사건. hu가 있으면 그 사람에게만, msg는 편마다 다른 문장 */
