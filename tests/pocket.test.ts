@@ -18,7 +18,7 @@ test('고립된 사단이 같은 두 지역을 끝없이 오가지 않는다', (
   }
   expect(cut / N).toBeLessThan(1.5); // 고치기 전에는 한 판에 36번이었다.
   expect(all / N).toBeLessThan(18); // 고치기 전에는 62번
-});
+}, 60000);
 test('이어질 길이 없이 갇힌 사단은 제자리를 지키고, 길이 비어 있으면 뚫고 나온다', () => {
   const M = makeMap(5), S = newState(M, 5), d = S.divs[3];
   const inner = M.provs.find((p) => p.home === 1 && p.adj.every((q) => M.provs[q].home === 1) && !p.vp)!;

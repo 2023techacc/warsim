@@ -10,10 +10,12 @@ export function joinable(S: State, p: Player): Battle | null {
   if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
   return battleOf(S, p.div) ?? null;
 }
+/** 매복에 당한 사단의 보급이 끊기는 시간. 작전 간격(18시간)보다 짧아야 적이 내내 굶지 않는다. */
+const CUT = 12;
 export type Op = 'raid' | 'ambush' | 'escort';
 export const OPS: Record<Op, { name: string; gain: string }> = {
   raid: { name: '야간 습격', gain: '이기면 적의 조직력과 참호를 깎습니다.' },
-  ambush: { name: '보급대 매복', gain: '이기면 적 사단의 보급이 36시간 끊깁니다.' },
+  ambush: { name: '보급대 매복', gain: `이기면 적 사단의 보급이 ${CUT}시간 끊깁니다.` },
   escort: { name: '보급대 호위', gain: '이기면 우리 사단의 조직력과 병력이 회복됩니다.' },
 };
 /** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
@@ -133,8 +135,8 @@ export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): M
     if (attackWon) for (const d of D) d.dig = Math.max(0, d.dig - 0.4);
     common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? ' 참호도 무너졌습니다.' : ''}`);
   } else if (attackWon) {
-    for (const d of D) { d.cutUntil = S.hour + (t.op === 'escort' ? 24 : 36); d.men = Math.max(3, d.men - 4); }
-    common.push(`${names(D)}의 보급이 ${t.op === 'escort' ? 24 : 36}시간 끊깁니다.`);
+    for (const d of D) { d.cutUntil = S.hour + CUT; d.men = Math.max(3, d.men - 4); }
+    common.push(`${names(D)}의 보급이 ${CUT}시간 끊깁니다.`);
   } else if (t.op === 'escort') {
     for (const d of D) { d.org = Math.min(100, d.org + 18); d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8)); }
     common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);

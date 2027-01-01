@@ -477,8 +477,8 @@ export function retreat(S: State, M: WorldMap, d: Div, b: Pick<Battle, 'prov' | 
     .sort((a, c) => a.s - c.s);
   const from = M.provs[d.loc];
   halt(d); d.dig = 0; d.gun = null;
-  // 포위된 채 거듭 무너지면 더 물러설 곳이 없다.
-  if (!opts.length || (!d.supplied && d.outH > 0 && S.hour - (d.fled ?? -99) < 24)) { destroy(S, M, d, b.atk); return; }
+  // 포위된 채 거듭 무너지면 더 물러설 곳이 없다. 매복으로 잠깐 보급이 끊긴 것은 포위가 아니다.
+  if (!opts.length || (!d.supplied && d.outH > 0 && S.hour >= d.cutUntil && S.hour - (d.fled ?? -99) < 24)) { destroy(S, M, d, b.atk); return; }
   d.fled = S.hour;
   d.loc = opts[0].n;
   d.org = Math.max(d.org, 8);

@@ -2307,7 +2307,7 @@ function retreat(S, M, d, b) {
 	halt(d);
 	d.dig = 0;
 	d.gun = null;
-	if (!opts.length || !d.supplied && d.outH > 0 && S.hour - (d.fled ?? -99) < 24) {
+	if (!opts.length || !d.supplied && d.outH > 0 && S.hour >= d.cutUntil && S.hour - (d.fled ?? -99) < 24) {
 		destroy(S, M, d, b.atk);
 		return;
 	}
@@ -12252,6 +12252,8 @@ function joinable(S, p) {
 	if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
 	return battleOf(S, p.div) ?? null;
 }
+/** 매복에 당한 사단의 보급이 끊기는 시간. 작전 간격(18시간)보다 짧아야 적이 내내 굶지 않는다. */
+var CUT = 12;
 var OPS = {
 	raid: {
 		name: "야간 습격",
@@ -12259,7 +12261,7 @@ var OPS = {
 	},
 	ambush: {
 		name: "보급대 매복",
-		gain: "이기면 적 사단의 보급이 36시간 끊깁니다."
+		gain: `이기면 적 사단의 보급이 ${CUT}시간 끊깁니다.`
 	},
 	escort: {
 		name: "보급대 호위",
@@ -12495,10 +12497,10 @@ function applyResult(S, M, t, r) {
 		common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? " 참호도 무너졌습니다." : ""}`);
 	} else if (attackWon) {
 		for (const d of D) {
-			d.cutUntil = S.hour + (t.op === "escort" ? 24 : 36);
+			d.cutUntil = S.hour + CUT;
 			d.men = Math.max(3, d.men - 4);
 		}
-		common.push(`${names(D)}의 보급이 ${t.op === "escort" ? 24 : 36}시간 끊깁니다.`);
+		common.push(`${names(D)}의 보급이 ${CUT}시간 끊깁니다.`);
 	} else if (t.op === "escort") {
 		for (const d of D) {
 			d.org = Math.min(100, d.org + 18);

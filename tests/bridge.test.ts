@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { applyResult, battleSetup, joinable, kindOf, opSetup, raidTargets } from '../src/sim/bridge';
-import { addMerit, newPlayer, newState, step, takeSeat } from '../src/sim/engine';
+import { addMerit, newPlayer, newState, retreat, step, takeSeat } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
 import { josa } from '../src/sim/text';
 import type { ModeId, ShapeId } from '../src/sim/types';
@@ -50,7 +50,7 @@ test('매복에 성공하면 적 보급이 끊기고, 호위에 성공하면 우
     const a = opSetup(S, M, p, to, 'ambush'), e = opSetup(S, M, p, to, 'escort');
     expect([a.attacker, e.attacker]).toEqual([0, 1]);
     applyResult(S, M, a, result(a, 0, true));
-    for (const i of a.def) expect(S.divs[i].cutUntil).toBe(S.hour + 36);
+    for (const i of a.def) expect(S.divs[i].cutUntil).toBe(S.hour + 12);
     const d = S.divs[p.div]; d.org = 50; d.men = 60;
     applyResult(S, M, e, result(e, 0, true));
     expect([d.org, d.men]).toEqual([68, 68]);
@@ -76,4 +76,13 @@ test('공훈을 채우면 사단장 승진을 제안받고 자리를 넘겨받�
 });
 test('조사', () => {
   expect([josa('크라스', '을'), josa('오르벤', '을'), josa('엘름', '으로'), josa('시벨', '으로')]).toEqual(['크라스를', '오르벤을', '엘름으로', '시벨로']);
+});
+test('매복으로 보급이 잠깐 끊긴 사단은 거듭 밀려도 포위된 것으로 치지 않는다', () => {
+  for (const ambushed of [true, false]) {
+    const M = makeMap(5), S = newState(M, 5), d = S.divs[0], foe = S.divs.find((x) => x.side === 1)!;
+    d.loc = M.provs.find((p) => p.home === 0 && p.adj.every((q) => M.provs[q].home === 0))!.id;
+    for (const x of S.divs) if (x !== d) x.loc = M.provs.find((p) => p.capital && p.home === x.side)!.id;
+    S.hour = 50; Object.assign(d, { supplied: false, outH: 5, fled: 45, cutUntil: ambushed ? 60 : 0 });
+    retreat(S, M, d, { prov: d.loc, atk: [foe.id] }); expect(d.alive).toBe(ambushed);
+  }
 });
