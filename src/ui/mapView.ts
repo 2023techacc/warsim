@@ -1,15 +1,16 @@
-import { battleOf, divLabel, enemiesAt, visibleSet } from '../sim/engine';
+import { battleOf, divLabel, enemiesAt, hostile, visibleSet } from '../sim/engine';
 import { rand, range } from '../sim/rng';
 import type { Div, Side, State, WorldMap } from '../sim/types';
+import { TINT, UNIT, UNIT_L } from './colors';
 
 export const INK = '#24261b', GOLD = '#ffd23e';
-const TINT = ['#5f8fc0', '#c9624a'], UNIT = ['#3f6a99', '#a8442f'], UNIT_L = ['#dcebf8', '#fbe0d6'];
 const SC = 2;
 const FONT = '"IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
 
 export class MapView {
   g: CanvasRenderingContext2D; base: HTMLCanvasElement; paths: Path2D[];
   x = 0; y = 0; z = 1; W = 1; H = 1; dpr = 1; t = 0;
+  /** 내 사단과, 직접 싸우는 중인 지역 */ mine = -1; live = -1;
   sel = -1; picked = new Set<number>();
   private pos = new Map<number, { x: number; y: number }>();
   private hits: { id: number; x: number; y: number; w: number; h: number }[] = [];
@@ -32,7 +33,7 @@ export class MapView {
     this.dpr = Math.min(2, devicePixelRatio || 1);
     this.cv.width = w * this.dpr; this.cv.height = h * this.dpr;
     if (this.first || !this.interactive) {
-      this.z = this.interactive ? Math.max(Math.min(w / this.M.w, h / this.M.h), 0.5) : Math.max(w / this.M.w, h / this.M.h) * 1.04;
+      this.z = this.interactive ? Math.max(Math.min(w / this.M.w, h / this.M.h), 0.5) : (w < 560 ? Math.max : Math.min)(w / this.M.w, h / this.M.h) * 0.99;
       this.x = this.M.w / 2; this.y = this.M.h / 2; this.first = w < 2;
     } else if (this.W > 2) { this.z *= Math.min(1.6, Math.max(0.6, Math.min(w / this.W, h / this.H))); }
     this.W = w; this.H = h; this.clamp();
@@ -91,6 +92,10 @@ export class MapView {
     for (const b of M.borders) if (b.b < 0) b.line.forEach(([x, y], i) => (i ? coast.lineTo(x, y) : coast.moveTo(x, y)));
     g.lineJoin = g.lineCap = 'round';
     for (const [w, col] of [[74, '#76a2ad'], [48, '#84aeb6'], [24, '#9abfc2']] as const) { g.strokeStyle = col; g.lineWidth = w; g.stroke(coast); }
+    // 해협을 건너는 뱃길
+    g.strokeStyle = '#f2ead0'; g.lineWidth = 2.5; g.setLineDash([3, 9]);
+    for (const p of M.provs) for (const n of p.sea) if (n > p.id) { const q = M.provs[n], bx = (p.y - q.y) * 0.1, by = (q.x - p.x) * 0.1; g.beginPath(); g.moveTo(p.x, p.y); g.quadraticCurveTo((p.x + q.x) / 2 + bx, (p.y + q.y) / 2 + by, q.x, q.y); g.stroke(); }
+    g.setLineDash([]);
     g.save(); g.translate(5, 7); g.fillStyle = 'rgba(30,50,54,.45)'; for (const p of this.paths) g.fill(p); g.restore();
     for (const p of M.provs) {
       const path = this.paths[p.id];
@@ -139,7 +144,8 @@ export class MapView {
     const line = (l: [number, number][]) => { g.beginPath(); l.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
     g.strokeStyle = 'rgba(40,36,24,.42)'; g.lineWidth = 1.1;
     for (const b of M.borders) if (b.b >= 0 && S.owner[b.a] === S.owner[b.b]) line(b.line);
-    for (const [w, col] of [[9, '#f7edc8'], [5, '#a31d12']] as const) { g.strokeStyle = col; g.lineWidth = w * Math.min(1.2, ui); for (const b of M.borders) if (b.b >= 0 && S.owner[b.a] !== S.owner[b.b]) line(b.line); }
+    for (const [w, col] of [[9, '#f7edc8'], [5, '#a31d12']] as const) { g.strokeStyle = col; g.lineWidth = w * Math.min(1.2, ui); for (const b of M.borders) if (b.b >= 0 && hostile(S, S.owner[b.a], S.owner[b.b])) line(b.line); }
+    g.strokeStyle = 'rgba(36,38,27,.8)'; g.lineWidth = 2.6; for (const b of M.borders) if (b.b >= 0 && S.owner[b.a] !== S.owner[b.b] && !hostile(S, S.owner[b.a], S.owner[b.b])) line(b.line);
     if (this.sel >= 0) { g.strokeStyle = INK; g.lineWidth = 6; g.stroke(this.paths[this.sel]); g.strokeStyle = GOLD; g.lineWidth = 3; g.stroke(this.paths[this.sel]); }
 
     // 지명과 도시
@@ -157,7 +163,7 @@ export class MapView {
       }
     }
 
-    const shown = S.divs.filter((d) => d.alive && (!vis || d.side === me || vis.has(d.loc)));
+    const shown = S.divs.filter((d) => d.alive && (!vis || !hostile(S, d.side, me) || vis.has(d.loc)));
     // 군단 목표 깃발
     if (me >= 0) S.sides[me as Side].obj.forEach((o, c) => {
       if (!o) return;
@@ -170,7 +176,7 @@ export class MapView {
     for (const d of shown) {
       if (d.moveTo < 0) continue;
       const a = M.provs[d.loc], b = M.provs[d.moveTo], hot = enemiesAt(S, d.moveTo, d.side).length > 0;
-      if (d.side !== me && me >= 0 && !hot) continue;
+      if (me >= 0 && hostile(S, d.side, me) && !hot) continue;
       if (d.side === me && d.path.length) { g.strokeStyle = 'rgba(36,38,27,.6)'; g.lineWidth = 2.5; g.setLineDash([5, 7]); g.beginPath(); g.moveTo(b.x, b.y); for (const q of d.path) g.lineTo(M.provs[q].x, M.provs[q].y); g.stroke(); g.setLineDash([]); }
       const L = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, off = (d.id % 3 - 1) * 9;
       const x0 = a.x + ux * 20 - uy * off, y0 = a.y + uy * 20 + ux * off, x1 = b.x - ux * 26 - uy * off, y1 = b.y - uy * 26 + ux * off;
@@ -195,11 +201,12 @@ export class MapView {
       q.x += (tx - q.x) * k; q.y += (ty - q.y) * k; this.pos.set(d.id, q);
       this.counter(S, d, q.x, q.y, ui, me);
     }
+    if (this.live >= 0) { const p = M.provs[this.live]; g.strokeStyle = GOLD; g.lineWidth = 4; g.beginPath(); g.arc(p.x, p.y, 44 + Math.sin(this.t * 5) * 4, 0, 7); g.stroke(); }
     // 교전 표시
     for (const b of S.battles) {
       if (vis && !vis.has(b.prov)) continue;
       const a = M.provs[S.divs[b.atk[0]].loc], p = M.provs[b.prov], x = p.x + (a.x - p.x) * 0.45, y = p.y + (a.y - p.y) * 0.45;
-      const win = me < 0 || b.atkSide === me ? b.ratio : 1 / b.ratio, r = (13 + Math.sin(this.t * 7) * 1.5) * ui;
+      const win = me < 0 || !hostile(S, b.atkSide, me) ? b.ratio : 1 / b.ratio, r = (13 + Math.sin(this.t * 7) * 1.5) * ui;
       g.fillStyle = me < 0 ? GOLD : win > 1.12 ? '#6fae4a' : win < 0.88 ? '#e0452c' : GOLD; g.strokeStyle = INK; g.lineWidth = 2;
       g.beginPath(); for (let i = 0; i < 16; i++) { const t = i * 0.3927, q = i & 1 ? r * 0.66 : r; g.lineTo(x + Math.cos(t) * q, y + Math.sin(t) * q); } g.closePath(); g.fill(); g.stroke();
       g.lineWidth = 2.4 * ui; g.beginPath(); g.moveTo(x - 4 * ui, y - 4 * ui); g.lineTo(x + 4 * ui, y + 4 * ui); g.moveTo(x + 4 * ui, y - 4 * ui); g.lineTo(x - 4 * ui, y + 4 * ui); g.stroke();
@@ -208,7 +215,7 @@ export class MapView {
 
   private counter(S: State, d: Div, cx: number, cy: number, ui: number, me: Side | -1) {
     const g = this.g, w = 37 * ui, h = 25 * ui, x = cx - w / 2, y = cy - h / 2;
-    const mine = S.player?.div === d.id, on = this.picked.has(d.id);
+    const mine = this.mine === d.id, on = this.picked.has(d.id);
     g.fillStyle = 'rgba(30,26,16,.4)'; g.fillRect(x + 2.5, y + 3.5, w, h + 6 * ui);
     if (mine || on) { g.fillStyle = INK; g.fillRect(x - 4.5, y - 4.5, w + 9, h + 15 * ui); g.fillStyle = GOLD; g.fillRect(x - 3, y - 3, w + 6, h + 12 * ui); }
     g.fillStyle = INK; g.fillRect(x - 1, y - 1, w + 2, h + 8 * ui);

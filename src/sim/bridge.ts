@@ -1,90 +1,138 @@
-import { AIR_MAX, addMerit, battleOf, divLabel, divsAt, enemiesAt, log, retreat, seatOfDiv } from './engine';
+import { AIR_MAX, addMerit, battleOf, divLabel, enemiesAt, log, playerLevel, retreat, seatOfDiv, short } from './engine';
 import { rand } from './rng';
-import { SIDE_SHORT, josa } from './text';
-import type { Battle, Div, Side, State, WorldMap } from './types';
-import type { TacResult, TacSetup, TacSideSetup } from '../tac/types';
+import { josa } from './text';
+import type { Battle, Div, Player, Side, State, Terrain, WorldMap } from './types';
+import { KINDS, type TacKind, type TacResult, type TacSetup, type TacSideSetup, type TSide } from '../tac/types';
 
-/** 병사가 지금 들어갈 수 있는 전투 */
-export function joinable(S: State): Battle | null {
-  const p = S.player;
-  if (!p || p.div < 0 || !S.divs[p.div].alive || S.hour < p.battleAt) return null;
+/** 이 사람이 지금 들어갈 수 있는 전투 */
+export function joinable(S: State, p: Player): Battle | null {
+  if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
   return battleOf(S, p.div) ?? null;
 }
-export function raidTargets(S: State, M: WorldMap): number[] {
-  const p = S.player!;
+export type Op = 'raid' | 'ambush' | 'escort';
+export const OPS: Record<Op, { name: string; gain: string }> = {
+  raid: { name: '야간 습격', gain: '이기면 적의 조직력과 참호를 깎습니다.' },
+  ambush: { name: '보급대 매복', gain: '이기면 적 사단의 보급이 36시간 끊깁니다.' },
+  escort: { name: '보급대 호위', gain: '이기면 우리 사단의 조직력과 병력이 회복됩니다.' },
+};
+/** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
+export function raidTargets(S: State, M: WorldMap, p: Player): number[] {
   const d = S.divs[p.div];
-  if (!d?.alive || S.hour < p.raidAt) return [];
-  return M.provs[d.loc].adj.filter((n) => enemiesAt(S, n, p.side).length);
+  if (!d?.alive || S.hour < p.raidAt || battleOf(S, d.id)) return [];
+  return M.provs[d.loc].adj.filter((n) => !M.provs[n].sea.includes(d.loc) && enemiesAt(S, n, p.side).length);
 }
 
-function sideSetup(S: State, ds: Div[], side: Side, raid: boolean, atk: boolean): TacSideSetup {
+/** 지형과 준비 상태로 전투 종류가 정해진다. */
+export function kindOf(S: State, M: WorldMap, b: Battle): TacKind {
+  const p = M.provs[b.prov], dig = Math.max(0, ...b.def.map((i) => S.divs[i].dig));
+  if (b.atk.every((i) => p.sea.includes(S.divs[i].loc))) return 'landing';
+  if (p.capital || (p.vp && dig > 0.45)) return 'siege';
+  if (p.vp || dig < 0.22) return 'control';
+  return 'assault';
+}
+
+function sideSetup(S: State, ds: Div[], side: Side): TacSideSetup {
   const n = Math.max(1, ds.length);
   const sum = (f: (d: Div) => number) => ds.reduce((a, d) => a + f(d), 0);
   const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
   const cmd = sum((d) => seatOfDiv(S, d).skill) / n;
   return {
-    label: ds.map(divLabel).join(', ') || '수비대',
-    tickets: raid ? (atk ? 12 : 9) : Math.round(24 + Math.min(200, men) * 0.16 + org * 0.1),
+    label: ds.map(divLabel).join(', ') || '수비대', nation: side, short: short(S, side),
+    tickets: Math.round(18 + Math.min(200, men) * 0.16 + org * 0.1),
     skill: Math.min(1, 0.2 + org / 190 + cmd * 0.25),
-    tanks: raid ? 0 : Math.min(2, Math.round(tanks / 20)),
-    strikes: raid ? 0 : Math.min(1, S.sides[side].air),
+    tanks: Math.min(2, Math.round(tanks / 20)),
+    strikes: Math.min(1, S.sides[side].air),
     ammo: ds.every((d) => d.supplied) ? 1 : 0.5,
   };
 }
+/** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
+function shape(t: TacSetup): TacSetup {
+  const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
+  if (t.kind === 'raid') { Object.assign(a, { tickets: 12, tanks: 0, strikes: 0 }); Object.assign(d, { tickets: 9, tanks: 0, strikes: 0 }); t.night = true; }
+  if (t.kind === 'ambush') { Object.assign(a, { tickets: 10, tanks: 0, strikes: 0 }); Object.assign(d, { tickets: 16, tanks: 0, strikes: 0 }); if (t.terrain === 'city') t.terrain = 'forest'; t.trench = 0; }
+  if (t.kind === 'landing') { a.tanks = 0; d.tanks = Math.min(1, d.tanks); a.tickets = Math.round(a.tickets * 1.15); t.trench = Math.max(0.5, t.trench); }
+  if (t.kind === 'siege') { a.tickets = Math.round(a.tickets * 1.15); a.tanks = Math.max(1, a.tanks); d.tanks = Math.min(1, d.tanks); }
+  return t;
+}
 
 /** 전략 지도의 상태(사기, 참호, 전차, 보급, 지형)를 그대로 전투 조건으로 옮긴다. */
-export function makeSetup(S: State, M: WorldMap, prov: number, raid: boolean): TacSetup {
-  const p = S.player!;
-  const b = battleOf(S, p.div);
-  const atkSide: Side = raid ? p.side : b!.atkSide;
-  const atk = raid ? [S.divs[p.div]] : b!.atk.map((i) => S.divs[i]);
-  const def = divsAt(S, prov, (1 - atkSide) as Side);
-  const sides: [TacSideSetup, TacSideSetup] = [sideSetup(S, atkSide === 0 ? atk : def, 0, raid, atkSide === 0), sideSetup(S, atkSide === 1 ? atk : def, 1, raid, atkSide === 1)];
-  return {
-    raid, seed: (S.seed * 31 + S.hour * 977 + prov) | 0, terrain: M.provs[prov].terrain, place: M.provs[prov].name, prov,
-    playerSide: p.side, attacker: atkSide, sides, trench: Math.max(0, ...def.map((d) => d.dig)),
-    rank: p.seat < 0 ? p.rank : 5, night: raid,
-  };
+export function battleSetup(S: State, M: WorldMap, b: Battle): TacSetup {
+  return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, 'battle');
 }
+export function opSetup(S: State, M: WorldMap, p: Player, prov: number, op: Op): TacSetup {
+  const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
+  return op === 'escort' ? make(S, M, S.divs[p.div].loc, 'ambush', foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
+}
+function make(S: State, M: WorldMap, prov: number, kind: TacKind, atk: number[], def: number[], op: TacSetup['op']): TacSetup {
+  const A = atk.map((i) => S.divs[i]), D = def.map((i) => S.divs[i]);
+  // 나라 번호가 작은 쪽이 늘 서쪽이라 색과 방향이 헷갈리지 않는다.
+  const attacker: TSide = A[0].side < D[0].side ? 0 : 1;
+  const a = sideSetup(S, A, A[0].side), d = sideSetup(S, D, D[0].side);
+  return shape({
+    kind, seed: (S.seed * 31 + S.hour * 977 + prov) | 0, terrain: M.provs[prov].terrain, place: M.provs[prov].name, prov,
+    attacker, sides: attacker ? [d, a] : [a, d], trench: Math.max(0, ...D.map((x) => x.dig)), night: false, atk, def, op,
+  });
+}
+/** 전략 없이 바로 한 판 */
+export function quickSetup(kind: TacKind, terrain: Terrain, attacker: TSide, seed: number, size = 1): TacSetup {
+  const side = (i: number): TacSideSetup => ({ label: i ? '카르덴 부대' : '벨로아 부대', nation: i, short: i ? '카르덴' : '벨로아', tickets: Math.round(46 * size), skill: 0.65, tanks: 1, strikes: 1, ammo: 1 });
+  return shape({ kind, seed, terrain, place: KINDS[kind].name, prov: -1, attacker, sides: [side(0), side(1)], trench: kind === 'control' ? 0 : 0.5, night: false, atk: [], def: [], op: 'quick' });
+}
+export const tacSideOf = (t: TacSetup, S: State, nation: Side): TSide | -1 =>
+  S.team[t.sides[0].nation] === S.team[nation] ? 0 : S.team[t.sides[1].nation] === S.team[nation] ? 1 : -1;
 
 export interface Report { title: string; lines: string[] }
 
 /** 전투 결과를 전선에 반영한다. 진 쪽은 사기가 크게 꺾이고, 수비 쪽이 무너지면 바로 물러난다. */
-export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): Report {
-  const p = S.player!;
-  const me = p.side, foe = (1 - me) as Side;
-  const lines: string[] = [];
-  const b = t.raid ? null : S.battles.find((x) => x.prov === t.prov && x.atkSide === t.attacker) ?? null;
-  const ours = t.raid ? [S.divs[p.div]] : (b ? (b.atkSide === me ? b.atk : b.def) : [p.div]).map((i) => S.divs[i]);
-  const theirs = t.raid ? enemiesAt(S, t.prov, me) : (b ? (b.atkSide === me ? b.def : b.atk) : []).map((i) => S.divs[i]);
-  const hit = (ds: Div[], org: number, lost: number) => ds.forEach((d) => {
-    d.org = Math.max(0, d.org - org / Math.sqrt(ds.length)); d.men = Math.max(3, d.men - (lost * 0.16) / ds.length); d.lastFight = S.hour;
+export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): Map<string, Report> {
+  const out = new Map<string, Report>(), common: string[] = [];
+  const A = t.atk.map((i) => S.divs[i]), D = t.def.map((i) => S.divs[i]);
+  const attackWon = r.winner === t.attacker, W = attackWon ? A : D, L = attackWon ? D : A;
+  const lost = (ds: Div[]) => r.losses[ds === A ? t.attacker : 1 - t.attacker];
+  const hit = (ds: Div[], org: number) => ds.forEach((d) => {
+    d.org = Math.max(0, d.org - org / Math.sqrt(ds.length)); d.men = Math.max(3, d.men - (lost(ds) * 0.16) / ds.length); d.lastFight = S.hour;
   });
-  p.kills += r.kills; p.deaths += r.deaths; p.battles++;
-  if (r.won) p.wins++;
-  const scale = t.raid ? 0.45 : 1;
-  const wl = r.quit ? 20 : 30;
-  hit(r.won ? theirs : ours, wl * scale, r.losses[r.won ? foe : me]);
-  hit(r.won ? ours : theirs, 7 * scale, r.losses[r.won ? me : foe]);
-  if (t.raid && r.won) for (const d of theirs) d.dig = Math.max(0, d.dig - 0.4);
-  if (t.raid) p.raidAt = S.hour + 18; else p.battleAt = S.hour + 10;
-
-  const who = (won: boolean) => (won ? '적' : '아군');
-  lines.push(`${who(r.won)} 사단의 조직력이 ${Math.round(wl * scale / Math.sqrt(Math.max(1, (r.won ? theirs : ours).length)))} 떨어졌습니다.`);
-  // 전략 전투에 미치는 직접 효과: 진 쪽이 한계면 즉시 무너진다.
-  if (b) {
-    for (const d of r.won ? theirs : ours) {
+  const names = (ds: Div[]) => `${short(S, ds[0].side)} ${ds.map(divLabel).join(', ')}`;
+  if (t.op === 'battle') {
+    const wl = r.quit ? 20 : 30;
+    hit(L, wl); hit(W, 7);
+    common.push(`${names(L)}의 조직력이 ${Math.round(wl / Math.sqrt(L.length))} 떨어졌습니다.`);
+    // 진 쪽이 한계면 즉시 무너진다.
+    for (const d of L) {
       if (!d.alive || d.org >= 18) continue;
-      const defending = b.def.includes(d.id);
-      if (defending) { retreat(S, M, d, b); lines.push(d.alive ? `${SIDE_SHORT[d.side]} ${josa(divLabel(d), '이')} ${M.provs[t.prov].name}에서 물러났습니다.` : `${SIDE_SHORT[d.side]} ${josa(divLabel(d), '이')} 항복했습니다.`); }
-      else { d.moveTo = -1; d.path = []; d.prog = 0; lines.push(`${SIDE_SHORT[d.side]} ${josa(divLabel(d), '이')} 공격을 포기했습니다.`); }
+      const nm = `${short(S, d.side)} ${josa(divLabel(d), '이')}`;
+      if (L === D) { retreat(S, M, d, { prov: t.prov, atk: t.atk }); common.push(d.alive ? `${nm} ${M.provs[t.prov].name}에서 물러났습니다.` : `${nm} 항복했습니다.`); }
+      else { d.moveTo = -1; d.path = []; d.prog = 0; common.push(`${nm} 공격을 포기했습니다.`); }
     }
     S.battles = S.battles.filter((x) => x.atk.some((i) => S.divs[i].alive && S.divs[i].moveTo === x.prov) && x.def.some((i) => S.divs[i].alive && S.divs[i].loc === x.prov));
+  } else if (t.op === 'raid') {
+    hit(L, 13); hit(W, 3);
+    if (attackWon) for (const d of D) d.dig = Math.max(0, d.dig - 0.4);
+    common.push(`${names(L)}의 조직력이 ${Math.round(13 / Math.sqrt(L.length))} 떨어졌습니다.${attackWon ? ' 참호도 무너졌습니다.' : ''}`);
+  } else if (attackWon) {
+    for (const d of D) { d.cutUntil = S.hour + (t.op === 'escort' ? 24 : 36); d.men = Math.max(3, d.men - 4); }
+    common.push(`${names(D)}의 보급이 ${t.op === 'escort' ? 24 : 36}시간 끊깁니다.`);
+  } else if (t.op === 'escort') {
+    for (const d of D) { d.org = Math.min(100, d.org + 18); d.men = Math.min(100, d.men + 8); }
+    common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
+  } else { hit(A, 8); common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`); }
+
+  const small = t.op !== 'battle';
+  for (const h of r.humans) {
+    const p = S.players.find((q) => q.id === h.pid);
+    if (!p) continue;
+    p.kills += h.kills; p.deaths += h.deaths; p.battles++;
+    if (h.won) p.wins++;
+    if (small) p.raidAt = S.hour + 18; else p.battleAt = S.hour + 10;
+    const merit = h.kills * 2 + h.captures * 8 + (h.won ? (small ? 14 : 25) : 3) - (h.quit ? 10 : 0);
+    addMerit(S, p, merit);
+    const sign = `${merit >= 0 ? '+' : ''}${merit}`, lines = [...common, `공훈 ${sign}`];
+    if (h.won && small && rand(S) < 0.35 && S.sides[p.side].air < AIR_MAX) { S.sides[p.side].air++; lines.push('적 포대 위치를 알아내 폭격 기회를 얻었습니다.'); }
+    const res = h.won ? '승리' : h.quit ? '이탈' : '패배';
+    log(S, { kind: 'career', side: p.side, to: p.id, prov: t.prov, text: `${t.place} ${KINDS[t.kind].name} ${res}. 사살 ${h.kills}, 공훈 ${sign}.` });
+    out.set(h.pid, { title: h.won ? '승리' : h.quit ? '전장 이탈' : '패배', lines });
   }
-  const merit = r.kills * 2 + r.captures * 8 + (r.won ? (t.raid ? 12 : 25) : 3) - (r.quit ? 10 : 0);
-  addMerit(S, merit);
-  lines.push(`공훈 ${merit >= 0 ? '+' : ''}${merit}`);
-  if (r.won && t.raid && rand(S) < 0.35 && S.sides[me].air < AIR_MAX) { S.sides[me].air++; lines.push('적 포대 위치를 알아내 폭격 기회를 얻었습니다.'); }
-  log(S, { kind: 'career', side: me, prov: t.prov, text: `${p.name}, ${t.place} ${t.raid ? '야간 습격' : '전투'} ${r.won ? '승리' : r.quit ? '이탈' : '패배'}. 사살 ${r.kills}, 공훈 ${merit >= 0 ? '+' : ''}${merit}.` });
-  return { title: r.won ? '승리' : r.quit ? '전장 이탈' : '패배', lines };
+  return out;
 }
+/** 전투에서 병사를 이끄는 계급. 장교는 늘 분대를 지휘한다. */
+export const battleRank = (S: State, p: Player) => (playerLevel(S, p) === 'soldier' ? p.rank : 5);

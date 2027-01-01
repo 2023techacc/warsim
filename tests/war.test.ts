@@ -1,16 +1,51 @@
 import { describe, expect, test } from 'vitest';
-import { END_HOUR, apply, findPath, newState, seatId, step, takeSeat } from '../src/sim/engine';
+import { apply, capitalOf, findPath, hostile, newPlayer, newState, seatId, step, takeSeat, upgrade } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
-import type { Side, State } from '../src/sim/types';
+import { MODES } from '../src/sim/modes';
+import type { ModeId, ShapeId, Side, State } from '../src/sim/types';
 
-const game = (seed: number) => { const M = makeMap(seed); return { M, S: newState(M, seed * 7) }; };
+const game = (seed: number, mode: ModeId = 'classic', shape: ShapeId = 'continent') => { const M = makeMap(seed, shape); return { M, S: newState(M, seed * 7, mode) }; };
 const sit = (S: State, side: Side, lv: 'soldier' | 'S' | 'C' | 'D', idx: number) => {
-  S.player = { name: '나', side, seat: -1, div: side * 8, merit: 0, trust: 60, rank: 0, kills: 0, deaths: 0, battles: 0, wins: 0, raidAt: 0, battleAt: 0, offer: null, judgedAt: 0 };
-  takeSeat(S, lv, idx);
-  return S.player;
+  const p = newPlayer('me', '나', side);
+  S.players.push(p);
+  takeSeat(S, p, lv, idx);
+  return p;
 };
 
+describe('모드', () => {
+  for (const mode of MODES) for (const shape of mode.shapes) test(`${mode.name}, ${shape}: 시작 조건이 바르고 끝까지 진행된다`, () => {
+    const wins = new Map<number, number>();
+    for (let s = 1; s <= 8; s++) {
+      const { M, S } = game(s * 6101, mode.id, shape);
+      for (const p of M.provs) if (p.id) expect(findPath(S, M, 0, 0, p.id).length, p.name).toBeGreaterThan(0);
+      expect(S.divs.length).toBe(mode.nations.reduce((a, n) => a + n.divs, 0));
+      for (const d of S.divs) { expect(S.owner[d.loc]).toBe(d.side); expect(S.seats[d.seat]).toMatchObject({ side: d.side, level: 'D', idx: d.num - 1 }); }
+      for (const i of mode.nations.keys()) expect(S.owner[capitalOf(M, i).id]).toBe(i);
+      if (mode.id !== 'invasion') { const n = mode.nations.map((_, i) => S.owner.filter((o) => o === i).length); expect(Math.max(...n)).toBe(Math.min(...n)); }
+      while (S.winner === null) {
+        step(S, M);
+        for (const p of M.provs) { const t = new Set(S.divs.filter((d) => d.alive && d.loc === p.id).map((d) => S.team[d.side])); if (t.size > 1) throw new Error('적과 아군이 같은 지역에 있음'); }
+        for (const b of S.battles) for (const a of b.atk) for (const d of b.def) if (!hostile(S, S.divs[a].side, S.divs[d].side)) throw new Error('동맹끼리 교전');
+      }
+      wins.set(S.winner, (wins.get(S.winner) ?? 0) + 1);
+    }
+    expect(Math.max(...wins.values())).toBeLessThan(8);
+  }, 30000);
+});
+
 describe('전략', () => {
+  test('예전 저장 파일을 불러와 이어갈 수 있다', () => {
+    const { M, S } = game(9);
+    const { players, mode, shape, team, names, out, endHour, ...rest } = JSON.parse(JSON.stringify(S));
+    void [players, mode, shape, team, names, out, endHour];
+    for (const d of rest.divs) { delete d.seat; delete d.cutUntil; }
+    const old = { ...rest, v: 1, player: { ...newPlayer('x', '나', 0), div: 2 } };
+    const up = upgrade(JSON.parse(JSON.stringify(old)))!;
+    expect(up.divs.map((d) => d.seat)).toEqual(S.divs.map((d) => d.seat));
+    for (let i = 0; i < 300; i++) { step(up, M); step(S, M); }
+    expect(up.owner).toEqual(S.owner);
+    expect(upgrade({ v: 7 })).toBe(null);
+  });
   test('어떤 시드든 모든 지역이 이어져 있고 양쪽 도시 점수가 같다', () => {
     for (let s = 1; s <= 80; s++) {
       const { M, S } = game(s * 991);
@@ -33,14 +68,14 @@ describe('전략', () => {
     for (let s = 1; s <= 50; s++) {
       const { M, S } = game(s * 7919);
       while (S.winner === null) { step(S, M); for (const d of S.divs) if (d.alive && !(d.org >= 0 && d.org <= 100 && d.men > 0)) throw new Error(`사단 상태 이상: ${JSON.stringify(d)}`); }
-      expect(S.hour).toBeLessThanOrEqual(END_HOUR);
+      expect(S.hour).toBeLessThanOrEqual(S.endHour);
       if (S.winner >= 0) win[S.winner]++;
     }
     expect(Math.min(...win)).toBeGreaterThan(12);
   }, 30000);
   test('자리에 없는 권한은 쓸 수 없다', () => {
     const { M, S } = game(3);
-    const d = seatId(0, 'D', 0), c = seatId(0, 'C', 0), s = seatId(0, 'S', 0);
+    const d = seatId(S, 0, 'D', 0), c = seatId(S, 0, 'C', 0), s = seatId(S, 0, 'S', 0);
     expect(apply(S, M, d, { t: 'prod', prod: [1, 1, 1] }).ok).toBe(false);
     expect(apply(S, M, d, { t: 'move', div: 1, target: S.divs[0].loc }).ok).toBe(false);
     expect(apply(S, M, c, { t: 'order', div: 4, kind: 'hold', target: 0 }).ok).toBe(false);
@@ -58,7 +93,7 @@ describe('전략', () => {
       step(S, M);
     }
     expect(S.winner).toBe(null);
-    expect(S.seats[seatId(0, 'D', 3)].human).toBe(false);
+    expect(S.seats[seatId(S, 0, 'D', 3)].human).toBe(false);
     expect(p.seat).toBe(-1);
   });
   test('물러날 곳이 없는 사단은 항복했다가 수도에서 재편성된다', () => {

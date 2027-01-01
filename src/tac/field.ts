@@ -1,33 +1,51 @@
 import { rand, range, type RngBox } from '../sim/rng';
-import type { Side } from '../sim/types';
-import type { Box, Field, TacSetup, Zone } from './types';
+import type { Box, Field, Pos, TacSetup, TSide, Wall, Zone } from './types';
 
 export const CELL = 24;
 
 /** 지형에 맞는 전장을 만든다. 공격 쪽에서 볼 때 거점 세 개가 차례로 놓인다. */
 export function makeField(t: TacSetup): Field {
   const s: RngBox = { rng: t.seed };
-  const w = t.raid ? 1500 : 2400, h = t.raid ? 1000 : 1400;
-  const f: Field = { w, h, walls: [], blobs: [], trenches: [], floors: [], farms: [], craters: [], zones: [], road: [] };
+  const K = t.kind, raid = K === 'raid', ambush = K === 'ambush', siege = K === 'siege', control = K === 'control', landing = K === 'landing';
+  const w = raid ? 1500 : 2400, h = raid ? 1000 : ambush ? 1100 : 1400;
+  const f: Field = { w, h, walls: [], blobs: [], trenches: [], floors: [], farms: [], craters: [], zones: [], road: [], water: null, gate: null, cover: [] };
+  const addWall = (q: Omit<Wall, 'id' | 'hp'>, hp = 0) => f.walls.push({ ...q, id: f.walls.length, hp });
   const dir = t.attacker === 0 ? 1 : -1;
   const fx = (k: number) => (dir === 1 ? k * w : w - k * w);
-  const ks = t.raid ? [0.72] : [0.37, 0.6, 0.83];
-  const defSide = (1 - t.attacker) as Side;
-  ks.forEach((k, i) => f.zones.push({
-    x: fx(k), y: h * (t.raid ? 0.5 : 0.5 + (i === 1 ? -0.1 : 0.08) * (rand(s) < 0.5 ? 1 : -1)), r: t.raid ? 110 : 125,
-    name: t.raid ? '탄약고' : ['전방 진지', '중앙 진지', '지휘소'][i], owner: defSide, prog: 0, spots: [],
-  }));
+  const defSide = (1 - t.attacker) as TSide;
+  const zone = (x: number, y: number, r: number, name: string, owner: TSide | -1) => f.zones.push({ x, y, r, name, owner, by: t.attacker, prog: 0, spots: [] });
+  const sway = rand(s) < 0.5 ? 1 : -1;
+  if (raid) zone(fx(0.72), h * 0.5, 110, '탄약고', defSide);
+  else if (ambush) zone(fx(0.9), h * 0.5, 0, '보급대', defSide);
+  else if (control) {
+    const nm = t.terrain === 'city' ? ['기차역', '중앙 광장', '시장'] : ['농가', '교차로', '언덕'];
+    [[0.4, 0.2], [0.5, 0.5], [0.6, 0.8]].forEach(([a, b], i) => zone(w * a, h * (sway > 0 ? b : 1 - b), 120, nm[i], -1));
+  } else {
+    const nm = siege ? ['바깥 진지', '성안 광장', '사령부'] : landing ? ['해변 진지', '해안 도로', '통신소'] : ['전방 진지', '중앙 진지', '지휘소'];
+    (siege ? [0.3, 0.66, 0.87] : landing ? [0.43, 0.64, 0.85] : [0.37, 0.6, 0.83]).forEach((k, i) => zone(fx(k), h * (0.5 + (i === 1 ? -0.1 : 0.08) * sway), 125, nm[i], defSide));
+  }
+  if (landing) f.water = { x: dir === 1 ? 0 : w - 330, y: 0, w: 330, h };
+  /** 바다와 모래사장에는 아무것도 자라지 않는다. */
+  const wet = (x: number, m = 0) => landing && (dir === 1 ? x < 560 + m : x > w - 560 - m);
 
-  const ry = h * range(s, 0.42, 0.58);
+  const ry = h * (ambush ? 0.5 : range(s, 0.42, 0.58));
   for (let x = -20; x <= w + 20; x += 60) f.road.push({ x, y: ry + Math.sin(x / 260 + t.seed) * 46 });
   const roadY = (x: number) => f.road[Math.max(0, Math.min(f.road.length - 1, Math.round((x + 20) / 60)))].y;
 
   const boxes: Box[] = [];
   const hit = (b: Box, m: number) => boxes.some((o) => b.x < o.x + o.w + m && b.x + b.w + m > o.x && b.y < o.y + o.h + m && b.y + b.h + m > o.y);
+  if (siege) {
+    const gx = fx(0.49) - 14, gy = Math.round(roadY(gx)) - 46;
+    f.gate = { x: gx + 14, y: gy + 46 };
+    addWall({ x: gx, y: gy, w: 28, h: 92, tall: true, kind: 'gate' }, 1100);
+    for (let y = gy; y > 0; y -= 90) addWall({ x: gx, y: Math.max(0, y - 90), w: 28, h: Math.min(90, y), tall: true, kind: 'fort' }, 900);
+    for (let y = gy + 92; y < h; y += 90) addWall({ x: gx, y, w: 28, h: Math.min(90, h - y), tall: true, kind: 'fort' }, 900);
+    boxes.push({ x: gx - 20, y: 0, w: 68, h });
+  }
   /** 부서진 건물. 벽 네 면에 문과 포탄 구멍이 나 있어 드나들 수 있다. */
   const house = (x: number, y: number, bw: number, bh: number) => {
     const b = { x, y, w: bw, h: bh };
-    if (x < 90 || y < 30 || x + bw > w - 90 || y + bh > h - 30 || hit(b, 46)) return false;
+    if (x < 90 || y < 30 || x + bw > w - 90 || y + bh > h - 30 || wet(x) || wet(x + bw) || hit(b, 46)) return false;
     if (Math.abs(y + bh / 2 - roadY(x + bw / 2)) < bh / 2 + 44) return false;
     boxes.push(b); f.floors.push(b);
     const T = 11;
@@ -36,7 +54,7 @@ export function makeField(t: TacSetup): Field {
       const gapAt = horizontal === odd ? range(s, a + 30, z - 72) : -1, hole = rand(s) < 0.4 ? range(s, a + 20, z - 50) : -1;
       let p = a;
       const cuts = [...(gapAt > 0 ? [[gapAt, gapAt + 42]] : []), ...(hole > 0 ? [[hole, hole + 34]] : [])].sort((m, n) => m[0] - n[0]);
-      const put = (m: number, n: number) => { if (n - m > 10) f.walls.push(horizontal ? { x: m, y: fixed, w: n - m, h: T, tall: true, kind: 'wall' } : { x: fixed, y: m, w: T, h: n - m, tall: true, kind: 'wall' }); };
+      const put = (m: number, n: number) => { if (n - m > 10) addWall(horizontal ? { x: m, y: fixed, w: n - m, h: T, tall: true, kind: 'wall' } : { x: fixed, y: m, w: T, h: n - m, tall: true, kind: 'wall' }); };
       for (const [m, n] of cuts) { if (m > p) put(p, m); p = Math.max(p, n); }
       put(p, z);
     };
@@ -48,17 +66,17 @@ export function makeField(t: TacSetup): Field {
   const many = (n: number, fn: () => void) => { const k = Math.round(n * (w * h) / (2400 * 1400)); for (let i = 0; i < k; i++) fn(); };
 
   // 거점 시설: 모래주머니와 참호
-  f.zones.forEach((z, i) => {
-    if (i === 2 || t.raid) house(z.x - 80 + dir * 20, z.y - 62 + (Math.abs(z.y - roadY(z.x)) < 110 ? (z.y > roadY(z.x) ? 110 : -110) : 0), 160, 124);
+  if (!ambush) f.zones.forEach((z, i) => {
+    if (control ? i !== 1 : i === 2 || raid) house(z.x - 80 + dir * 20, z.y - 62 + (Math.abs(z.y - roadY(z.x)) < 110 ? (z.y > roadY(z.x) ? 110 : -110) : 0), 160, 124);
     for (let a = 0; a < 7; a++) {
       const ang = (a / 7) * Math.PI * 2 + 0.3;
       if (rand(s) < 0.18) continue;
       const cx = z.x + Math.cos(ang) * 92, cy = z.y + Math.sin(ang) * 92;
       const vert = Math.abs(Math.cos(ang)) > 0.7;
-      f.walls.push({ x: cx - (vert ? 7 : 27), y: cy - (vert ? 27 : 7), w: vert ? 14 : 54, h: vert ? 54 : 14, tall: false, kind: 'sandbag' });
+      addWall({ x: cx - (vert ? 7 : 27), y: cy - (vert ? 27 : 7), w: vert ? 14 : 54, h: vert ? 54 : 14, tall: false, kind: 'sandbag' });
     }
-    if (t.trench > 0.2) {
-      const tx = z.x - dir * 165, n = Math.round(3 + t.trench * 4);
+    if (t.trench > 0.2 && !control && !(siege && i > 0)) {
+      const tx = z.x - dir * 165, n = Math.round(3 + t.trench * 4) + (landing && i === 0 ? 3 : 0);
       for (let k = 0; k < n; k++) {
         const y = z.y - (n * 74) / 2 + k * 74, off = k % 2 ? 22 : 0;
         f.trenches.push({ x: tx - 15 + off, y, w: 30, h: 78 });
@@ -67,38 +85,48 @@ export function makeField(t: TacSetup): Field {
     }
   });
 
-  const T = t.terrain;
-  many(T === 'city' ? 70 : T === 'plain' ? 9 : 4, () => {
+  const T = t.terrain, town = T === 'city' || siege;
+  /** 공성전은 성 안쪽만 시가지다. */
+  const inside = (x: number) => !siege || (dir === 1 ? x > fx(0.5) : x < fx(0.5));
+  many(siege ? 90 : T === 'city' ? 70 : ambush ? 0 : T === 'plain' ? 9 : 4, () => {
     const x = range(s, 120, w - 300), y = range(s, 40, h - 200);
-    house(x, y, range(s, 120, T === 'city' ? 210 : 170), range(s, 100, 160));
+    if (inside(x)) house(x, y, range(s, 120, town ? 210 : 170), range(s, 100, 160));
   });
-  if (T === 'plain') many(9, () => f.farms.push({ x: range(s, 60, w - 300), y: range(s, 40, h - 240), w: range(s, 180, 330), h: range(s, 120, 230), a: rand(s) }));
+  if (T === 'plain' && !siege && !landing) many(9, () => f.farms.push({ x: range(s, 60, w - 300), y: range(s, 40, h - 240), w: range(s, 180, 330), h: range(s, 120, 230), a: rand(s) }));
   const clear = (x: number, y: number, m: number) => !hit({ x: x - m, y: y - m, w: 2 * m, h: 2 * m }, 0) && !f.trenches.some((q) => x > q.x - m && x < q.x + q.w + m && y > q.y - m && y < q.y + q.h + m);
-  const low = (kind: 'hedge' | 'log' | 'sandbag', n: number, L: number, W: number) => many(n, () => {
+  const low = (kind: 'hedge' | 'log' | 'sandbag' | 'steel', n: number, L: number, W: number) => many(n, () => {
     const v = rand(s) < 0.5, x = range(s, 150, w - 200), y = range(s, 40, h - 120), ln = L * range(s, 0.6, 1.3);
     const b = { x, y, w: v ? W : ln, h: v ? ln : W };
-    if (!clear(x + b.w / 2, y + b.h / 2, 24) || nearZone(x, y, 100) || Math.abs(y + b.h / 2 - roadY(x)) < 40 + b.h / 2) return;
-    f.walls.push({ ...b, tall: false, kind });
+    if (!clear(x + b.w / 2, y + b.h / 2, 24) || nearZone(x, y, 100) || (kind === 'steel' ? !wet(x) || x < 340 && dir === 1 || x > w - 380 && dir === -1 : wet(x, 40)) || Math.abs(y + b.h / 2 - roadY(x)) < 40 + b.h / 2) return;
+    addWall({ ...b, tall: false, kind });
   });
   low('hedge', T === 'plain' ? 34 : 6, 150, 16);
   low('log', T === 'forest' ? 46 : 8, 74, 13);
-  low('sandbag', T === 'city' ? 34 : 12, 56, 14);
+  low('sandbag', town ? 34 : 12, 56, 14);
+  if (landing) {
+    low('steel', 130, 34, 30);
+    for (let i = 0; i < 5; i++) addWall({ x: dir === 1 ? 262 : w - 342, y: h * (0.14 + i * 0.17), w: 80, h: 40, tall: false, kind: 'boat' });
+  }
   const blob = (kind: 'tree' | 'rock', n: number) => many(n, () => {
     const x = range(s, 20, w - 20), y = range(s, 20, h - 20);
-    if (!clear(x, y, 20) || nearZone(x, y, 105) || Math.abs(y - roadY(x)) < 42) return;
+    if (!clear(x, y, 20) || nearZone(x, y, 105) || wet(x, 20) || Math.abs(y - roadY(x)) < 42) return;
     const r = kind === 'tree' ? range(s, 6, 9) : range(s, 12, 24);
     if (f.blobs.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r + 26)) return;
-    f.blobs.push({ x, y, r, kind, cr: kind === 'tree' ? range(s, 30, 52) : r });
+    f.blobs.push({ id: f.blobs.length, x, y, r, kind, cr: kind === 'tree' ? range(s, 30, 52) : r });
   });
-  blob('tree', T === 'forest' ? 330 : T === 'plain' ? 70 : T === 'hill' ? 80 : 26);
+  blob('tree', ambush ? (T === 'forest' ? 330 : 190) : T === 'forest' ? 330 : T === 'plain' ? 70 : T === 'hill' ? 80 : 26);
   blob('rock', T === 'hill' ? 150 : T === 'city' ? 20 : 16);
   many(T === 'city' ? 34 : 26, () => {
     const x = range(s, 160, w - 160), y = range(s, 40, h - 40);
-    if (clear(x, y, 20)) f.craters.push({ x, y, r: range(s, 20, 36) });
+    if (clear(x, y, 20) && !(f.water && x > f.water.x - 20 && x < f.water.x + f.water.w + 20)) f.craters.push({ x, y, r: range(s, 20, 36) });
   });
   f.walls = f.walls.filter((q) => q.tall || clear(q.x + q.w / 2, q.y + q.h / 2, 4));
 
   for (const z of f.zones) collectSpots(f, z, dir);
+  if (ambush) {
+    for (const b of f.blobs) for (const d of [-1, 1]) f.cover.push({ x: b.x, y: b.y + d * (b.r + 13) });
+    for (const q of f.walls) f.cover.push({ x: q.x + q.w / 2, y: q.y - 14 }, { x: q.x + q.w / 2, y: q.y + q.h + 14 });
+  }
   return f;
 }
 
@@ -114,7 +142,7 @@ function collectSpots(f: Field, z: Zone, dir: number) {
   }
   for (const b of f.blobs) if (Math.hypot(b.x - z.x, b.y - z.y) < R) z.spots.push({ x: b.x + dir * (b.r + 13), y: b.y }, { x: b.x - dir * (b.r + 13), y: b.y });
   for (const c of f.craters) if (Math.hypot(c.x - z.x, c.y - z.y) < R) z.spots.push({ x: c.x, y: c.y });
-  for (let k = 0; k < 5; k++) z.spots.push({ x: z.x + Math.cos(k * 1.26) * 50, y: z.y + Math.sin(k * 1.26) * 50 });
+  for (let k = 0; k < 8; k++) z.spots.push({ x: z.x + Math.cos(k * 0.785) * 55, y: z.y + Math.sin(k * 0.785) * 55 });
   z.spots = z.spots.filter((p) => p.x > 15 && p.y > 15 && p.x < f.w - 15 && p.y < f.h - 15
     && !f.walls.some((q) => q.tall && p.x > q.x - 10 && p.x < q.x + q.w + 10 && p.y > q.y - 10 && p.y < q.y + q.h + 10));
 }
@@ -149,7 +177,7 @@ export function gridClear(g: Grid, ax: number, ay: number, bx: number, by: numbe
   return true;
 }
 /** 격자 A*. 이진 힙을 쓰고, 마지막에 곧게 갈 수 있는 구간은 줄인다. */
-export function route(g: Grid, ax: number, ay: number, bx: number, by: number): { x: number; y: number }[] {
+export function route(g: Grid, ax: number, ay: number, bx: number, by: number): Pos[] {
   if (gridClear(g, ax, ay, bx, by) && !g.block[cellOf(g, bx, by)]) return [{ x: bx, y: by }];
   const s = nearestFree(g, cellOf(g, ax, ay)), e = nearestFree(g, cellOf(g, bx, by));
   const N = g.block.length, cost = new Float32Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
@@ -184,10 +212,10 @@ export function route(g: Grid, ax: number, ay: number, bx: number, by: number): 
     }
   }
   if (prev[e] < 0 && e !== s) return [];
-  const pts: { x: number; y: number }[] = [];
+  const pts: Pos[] = [];
   for (let c = e; c !== s && c >= 0; c = prev[c]) pts.unshift({ x: (c % g.cols + 0.5) * CELL, y: (((c / g.cols) | 0) + 0.5) * CELL });
   if (!g.block[cellOf(g, bx, by)]) pts.push({ x: bx, y: by });
-  const out: { x: number; y: number }[] = [];
+  const out: Pos[] = [];
   let p = { x: ax, y: ay };
   for (let i = 0; i < pts.length;) {
     let j = Math.min(pts.length - 1, i + 14);

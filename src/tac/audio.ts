@@ -30,11 +30,12 @@ function tone(vol: number, a: number, b: number, dur: number) {
   o.connect(g); g.connect(out); o.start(t); o.stop(t + dur);
 }
 let budget = 0, stamp = 0;
-export function play(e: Ev, px: number, py: number) {
+export function play(e: Ev, px: number, py: number, me: number) {
+  const mine = e.hu === me;
   const now = performance.now();
   if (now - stamp > 50) { stamp = now; budget = 7; }
-  const near = e.mine ? 1 : 1 / (1 + Math.hypot(e.x - px, e.y - py) / 190);
-  if (!e.mine && (e.k === 'shot' || e.k === 'boom') && budget-- <= 0) return;
+  const near = mine ? 1 : 1 / (1 + Math.hypot(e.x - px, e.y - py) / 190);
+  if (!mine && (e.k === 'shot' || e.k === 'boom') && budget-- <= 0) return;
   switch (e.k) {
     case 'shot': burst((e.cls === 'rifle' ? 0.5 : 0.3) * near * near, e.cls === 'rifle' ? 3600 : 2500, e.cls === 'rifle' ? 0.17 : 0.09); break;
     case 'boom': burst(1.1 * near, 700, 0.75); tone(0.5 * near, 90, 32, 0.4); break;

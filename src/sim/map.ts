@@ -1,7 +1,7 @@
 import { Delaunay } from 'd3-delaunay';
 import { PROV_NAMES } from './text';
 import { rand, range, shuffled } from './rng';
-import type { Province, Pt, Side, Terrain, WorldMap } from './types';
+import type { Province, Pt, ShapeId, Side, Terrain, WorldMap } from './types';
 
 const COLS = 10, ROWS = 6, CW = 124, CH = 122, OX = 80, OY = 64;
 
@@ -18,45 +18,81 @@ function roughen(a: Pt, b: Pt, seed: number, amp: number): Pt[] {
   return [a, ...go(a, b, 4)];
 }
 
-/** 점대칭 지도를 만든다. 지형과 도시가 대칭이라 양쪽 조건이 같다. */
-export function makeMap(seed: number): WorldMap {
-  const s = { rng: seed };
-  const names = shuffled(s, PROV_NAMES);
+interface Cell { x: number; y: number; land: boolean; terrain: Terrain; vp: number; home: Side; c: number; r: number }
+/** 2인용 지도는 점대칭이라 (c, r)과 (9-c, 5-r)이 같다. */
+const MASK: Partial<Record<ShapeId, string[]>> = {
+  isles: ['.#.####...', '##.####.##', '###.##.###', '###.##.###', '##.####.##', '...####.#.'],
+  lake: ['.#########', '##########', '####..####', '####..####', '##########', '#########.'],
+};
+
+/** 격자를 흔들어 만든 지도. 대칭이라 모든 나라의 조건이 같다. */
+function gridCells(s: { rng: number }, shape: ShapeId): { cells: Cell[]; w: number; h: number } {
   const sea = new Set<string>();
-  const cut = (c: number, r: number) => { sea.add(`${c},${r}`); sea.add(`${COLS - 1 - c},${ROWS - 1 - r}`); };
-  cut(0, 0);
-  if (rand(s) < 0.6) cut(0, 5);
-  cut(2, rand(s) < 0.5 ? 0 : 5);
-
-  const terr: Record<string, Terrain> = {};
-  for (let c = 0; c < COLS / 2; c++) for (let r = 0; r < ROWS; r++) {
+  const quad = shape === 'quad', mask = MASK[shape];
+  const twin = (c: number, r: number) => quad
+    ? [[c, r], [COLS - 1 - c, r], [c, ROWS - 1 - r], [COLS - 1 - c, ROWS - 1 - r]]
+    : [[c, r], [COLS - 1 - c, ROWS - 1 - r]];
+  const cut = (c: number, r: number) => { for (const [a, b] of twin(c, r)) sea.add(`${a},${b}`); };
+  if (mask) mask.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '.') sea.add(`${c},${r}`); }));
+  else if (quad) { cut(0, 0); if (rand(s) < 0.5) cut(4, 0); }
+  else {
+    cut(0, 0);
+    if (rand(s) < 0.6) cut(0, 5);
+    cut(2, rand(s) < 0.5 ? 0 : 5);
+  }
+  const terr: Record<string, Terrain> = {}, vp: Record<string, number> = {};
+  for (let c = 0; c < COLS / 2; c++) for (let r = 0; r < (quad ? ROWS / 2 : ROWS); r++) {
     const x = rand(s);
-    const t: Terrain = x < 0.5 ? 'plain' : x < 0.77 ? 'forest' : 'hill';
-    terr[`${c},${r}`] = t;
-    terr[`${COLS - 1 - c},${ROWS - 1 - r}`] = t;
+    const high = shape === 'highland' && c >= 3;
+    const t: Terrain = high ? (x < 0.68 ? 'hill' : x < 0.82 ? 'forest' : 'plain') : x < 0.5 ? 'plain' : x < 0.77 ? 'forest' : 'hill';
+    for (const [a, b] of twin(c, r)) terr[`${a},${b}`] = t;
   }
-  const vp: Record<string, number> = {};
-  for (const [c, r, v] of [[1, 2, 10], [3, 1, 5], [3, 4, 5], [1, 4, 5]]) {
-    for (const k of [`${c},${r}`, `${COLS - 1 - c},${ROWS - 1 - r}`]) { vp[k] = v; terr[k] = 'city'; }
+  for (const [c, r, v] of quad ? [[1, 1, 10], [3, 1, 5]] : [[1, 2, 10], [3, 1, 5], [3, 4, 5], [1, 4, 5]]) {
+    for (const [a, b] of twin(c, r)) { vp[`${a},${b}`] = v; terr[`${a},${b}`] = 'city'; }
   }
-
-  const pts: Pt[] = [];
-  const cellProv: number[] = [];
-  const provs: Province[] = [];
-  const W = OX * 2 + COLS * CW, H = OY * 2 + ROWS * CH;
+  const cells: Cell[] = [];
   for (let r = -1; r <= ROWS; r++) for (let c = -1; c <= COLS; c++) {
     const k = `${c},${r}`;
     const land = c >= 0 && r >= 0 && c < COLS && r < ROWS && !sea.has(k);
     const j = land ? 27 : 20;
-    pts.push([OX + (c + 0.5) * CW + range(s, -j, j), OY + (r + 0.5) * CH + range(s, -j, j)]);
-    if (!land) { cellProv.push(-1); continue; }
+    cells.push({
+      x: OX + (c + 0.5) * CW + range(s, -j, j), y: OY + (r + 0.5) * CH + range(s, -j, j), land, c, r,
+      terrain: terr[k], vp: vp[k] ?? 0, home: (c < COLS / 2 ? 0 : 1) + (quad && r >= ROWS / 2 ? 2 : 0),
+    });
+  }
+  return { cells, w: OX * 2 + COLS * CW, h: OY * 2 + ROWS * CH };
+}
+
+/** 세 나라용. 한 조각을 만들어 120도씩 돌린다. */
+function triCells(s: { rng: number }): { cells: Cell[]; w: number; h: number } {
+  const R = 1060 / 2, cells: Cell[] = [];
+  [[72, 1], [180, 3], [290, 5], [400, 7], [508, 9], [620, 11]].forEach(([rad, n], ring) => {
+    for (let i = 0; i < n; i++) {
+      const land = ring < 4, j = land ? 24 : 16;
+      const jx = range(s, -j, j), jy = range(s, -j, j), x = rand(s);
+      const vp = ring === 2 && i === 2 ? 10 : (ring === 1 && i === 0) || (ring === 3 && i === 5) ? 5 : 0;
+      const terrain: Terrain = vp ? 'city' : x < 0.5 ? 'plain' : x < 0.77 ? 'forest' : 'hill';
+      for (let k = 0; k < 3; k++) {
+        const mid = Math.PI + (k * Math.PI * 2) / 3, a = mid + ((i + 0.5) / n - 0.5) * ((Math.PI * 2) / 3);
+        const px = rad * Math.cos(a - mid) + jx, py = rad * Math.sin(a - mid) + jy;
+        cells.push({ x: R + px * Math.cos(mid) - py * Math.sin(mid), y: R + px * Math.sin(mid) + py * Math.cos(mid), land, terrain, vp, home: k, c: ring, r: i });
+      }
+    }
+  });
+  return { cells, w: R * 2, h: R * 2 };
+}
+
+export function makeMap(seed: number, shape: ShapeId = 'continent'): WorldMap {
+  const s = { rng: seed };
+  const names = shuffled(s, PROV_NAMES);
+  const { cells, w: W, h: H } = shape === 'tri' ? triCells(s) : gridCells(s, shape);
+  const pts: Pt[] = [], cellProv: number[] = [], provs: Province[] = [];
+  for (const q of cells) {
+    pts.push([q.x, q.y]);
+    if (!q.land) { cellProv.push(-1); continue; }
     const id = provs.length;
     cellProv.push(id);
-    const [x, y] = pts[pts.length - 1];
-    provs.push({
-      id, x, y, c, r, name: names[id], terrain: terr[k], vp: vp[k] ?? 0, adj: [],
-      home: (c < COLS / 2 ? 0 : 1) as Side, capital: vp[k] === 10,
-    });
+    provs.push({ id, x: q.x, y: q.y, c: q.c, r: q.r, name: names[id], terrain: q.terrain, vp: q.vp, adj: [], sea: [], home: q.home, capital: q.vp === 10 });
   }
 
   const vor = Delaunay.from(pts).voronoi([-200, -200, W + 200, H + 200]);
@@ -90,5 +126,12 @@ export function makeMap(seed: number): WorldMap {
     borders.push(a >= 0 ? { a, b, line: e.line } : { a: b, b: -1, line: e.line });
     if (a >= 0 && b >= 0 && e.len > 16) { provs[a].adj.push(b); provs[b].adj.push(a); }
   }
-  return { seed, w: W, h: H, provs, shapes, borders };
+  if (shape === 'isles') {
+    // 바다를 사이에 둔 가까운 땅끼리는 해협으로 잇는다.
+    for (const p of provs) for (const q of provs) {
+      if (q.id <= p.id || p.r !== q.r || p.adj.includes(q.id) || Math.abs(p.c - q.c) !== 2 || provs.some((m) => m.r === p.r && m.c === (p.c + q.c) / 2)) continue;
+      p.adj.push(q.id); q.adj.push(p.id); p.sea.push(q.id); q.sea.push(p.id);
+    }
+  }
+  return { seed, shape, w: W, h: H, provs, shapes, borders };
 }

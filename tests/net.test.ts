@@ -1,0 +1,106 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import type { Link } from '../src/net/link';
+import { IDLE } from '../src/tac/types';
+
+// 인터넷 대신 메모리로 두 사람을 잇는다. 실제 전송과 같게 JSON으로 바꿔 넘긴다.
+let door: ((l: Link) => void) | null = null, wires: { cut(): void }[] = [], bytes = 0;
+vi.mock('../src/net/link', () => ({
+  openRoom: async (f: (l: Link) => void) => { door = f; return { code: 'ABC234', close() {} }; },
+  enterRoom: async () => {
+    const mk = (): Link => ({ send() {}, close() {}, onMsg() {}, onClose() {}, seen: performance.now() });
+    const a = mk(), b = mk();
+    a.send = (m) => { const s = JSON.stringify(m); bytes += s.length; b.onMsg(JSON.parse(s)); };
+    b.send = (m) => a.onMsg(JSON.parse(JSON.stringify(m)));
+    wires.push({ cut() { a.onClose(); } });
+    door!(a);
+    return b;
+  },
+}));
+const { Session } = await import('../src/ui/session');
+type S = InstanceType<typeof Session>;
+const ui = () => ({ lobby: vi.fn(), war: vi.fn(), toast: vi.fn(), dirty: vi.fn(), battle: vi.fn(), battleOver: vi.fn(), lost: vi.fn() });
+async function room() {
+  const hu = ui(), gu = ui(), h = new Session('host', 'h', '방장', hu), g = new Session('guest', 'g', '손님', gu);
+  await h.host(); await g.join('ABC234');
+  return { h, g, hu, gu };
+}
+const run = (ss: S[], sec: number, each?: () => void) => { for (let t = 0; t < sec; t += 1 / 30) { each?.(); for (const s of ss) s.frame(1 / 30); } };
+beforeEach(() => { door = null; wires = []; bytes = 0; });
+
+test('손님이 대기실에 들어오고, 같은 지휘관 자리는 한 사람만 고른다', async () => {
+  const { h, g } = await room();
+  expect(h.people.map((p) => p.name)).toEqual(['방장', '손님']);
+  expect(g.people).toEqual(h.people);
+  h.pick({ side: 0, role: 'S', idx: 0 });
+  g.pick({ side: 0, role: 'S', idx: 0 });
+  expect(h.people[1].pick.role).toBe('soldier');
+  g.act({ t: 'chat', text: '안녕' });
+  expect(h.chat.at(-1)).toEqual({ from: '손님', text: '안녕' });
+  expect(g.chat.at(-1)).toEqual({ from: '손님', text: '안녕' });
+});
+test('전쟁 상태가 똑같이 전해지고, 손님의 명령은 방장이 권한을 확인해 처리한다', async () => {
+  const { h, g, gu } = await room();
+  g.pick({ side: 1, role: 'S', idx: 0 });
+  h.startWar();
+  expect(gu.war).toHaveBeenCalled();
+  g.act({ t: 'prod', prod: [20, 20, 60] });
+
+  run([h, g], 8, () => h.setSpeed(3)); // 내 사단이 교전하면 느려지므로 계속 올린다
+  h.setSpeed(0); run([h, g], 2);
+  expect(g.S!.hour).toBe(h.S!.hour);
+  expect(g.S!.hour).toBeGreaterThan(20);
+  expect(g.S!.divs).toEqual(h.S!.divs);
+  expect(g.S!.sides[1].prod).toEqual([20, 20, 60]);
+  expect(g.S!.log.at(-1)).toEqual(h.S!.log.at(-1));
+  // 남의 사단이나 깨진 숫자는 통하지 않는다.
+  const before = JSON.stringify(h.S);
+  g.act({ t: 'fire', div: 0 }); g.act({ t: 'prod', prod: [NaN, 1, 2] }); g.act({ t: 'move', div: 1.5, target: 3 }); g.act({ t: 'objective', corps: 7 as 0, target: 9999, stance: 'attack' });
+  expect(JSON.stringify(h.S)).toBe(before);
+});
+test('같은 전장에서 싸우고, 손님 화면이 방장의 전투를 따라간다', async () => {
+  const { h, g, hu, gu } = await room();
+  h.setCfg({ kind: 'quick', tac: 'siege', terrain: 'plain' });
+  h.startQuick();
+  run([h, g], 6.5);
+  expect(gu.battle).toHaveBeenCalledTimes(1);
+  const me = () => h.b!.body(1)!, x0 = me().x;
+  bytes = 0;
+  run([h, g], 4, () => g.input({ ...IDLE, mx: -1, ax: 0, ay: 0 }));
+  if (me().alive) expect(Math.abs(me().x - x0)).toBeGreaterThan(60);
+  expect(bytes / 4).toBeLessThan(160000); // 초당 160KB 아래
+  run([h, g], 0.2);
+  for (const u of h.b!.units) if (u.alive) { const o = g.b!.units[u.id]; expect(Math.hypot(o.x - u.x, o.y - u.y)).toBeLessThan(45); expect(o.hp).toBeCloseTo(u.hp, -1); }
+  expect(g.b!.left(0)).toBe(h.b!.left(0));
+  for (let i = 0; i < 400 && h.b; i++) run([h, g], 2);
+  expect(h.b).toBe(null);
+  expect(hu.battleOver).toHaveBeenCalledTimes(1);
+  expect(gu.battleOver).toHaveBeenCalledTimes(1);
+  expect(gu.battleOver.mock.calls[0][0].winner).toBe(hu.battleOver.mock.calls[0][0].winner);
+  expect(g.started).toBe(false);
+}, 60000);
+test('손님이 끊기면 봇이 이어받고, 돌아오면 원래 자리에 앉는다', async () => {
+  const { h, g } = await room();
+  g.pick({ side: 1, role: 'D', idx: 2 });
+  h.startWar();
+  const seat = h.meP && h.S!.players.find((p) => p.id === 'g')!.seat;
+  expect(h.S!.seats[seat!].human).toBe(true);
+  wires[0].cut();
+  expect(h.S!.seats[seat!].human).toBe(false);
+  expect(h.people.length).toBe(1);
+  const again = new Session('guest', 'g', '손님', ui());
+  await again.join('ABC234');
+  expect(h.S!.seats[seat!]).toMatchObject({ human: true, name: '손님' });
+  expect(again.meP?.seat).toBe(seat);
+});
+test('혼자 남은 방장이 전장을 떠나면 전투가 끝나고, 손님이 남아 있으면 이어진다', async () => {
+  const { h, g, hu, gu } = await room();
+  h.setCfg({ kind: 'quick', tac: 'control' });
+  h.startQuick(); run([h, g], 7);
+  h.act({ t: 'quit' });
+  expect(hu.battleOver).toHaveBeenCalledTimes(1);
+  run([h, g], 1);
+  expect(h.b).not.toBe(null);
+  g.act({ t: 'quit' }); run([h, g], 0.2);
+  expect(h.b).toBe(null);
+  expect(gu.battleOver).toHaveBeenCalledTimes(1);
+});

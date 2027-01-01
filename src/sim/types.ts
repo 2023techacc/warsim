@@ -1,15 +1,18 @@
 export type Pt = [number, number];
-export type Side = 0 | 1;
+/** 나라 번호 */
+export type Side = number;
+export type ModeId = 'classic' | 'tri' | 'alliance' | 'civil' | 'invasion';
+export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'tri' | 'quad';
 export type CorpsNo = 0 | 1;
 export type Terrain = 'plain' | 'forest' | 'hill' | 'city';
 
 export interface Province {
   id: number; x: number; y: number; c: number; r: number; name: string;
-  terrain: Terrain; vp: number; adj: number[]; home: Side; capital: boolean;
+  terrain: Terrain; vp: number; adj: number[]; /** adj 가운데 해협 건너편 */ sea: number[]; home: Side; capital: boolean;
 }
 /** 시드만 있으면 다시 만들 수 있어서 저장하지 않는다. */
 export interface WorldMap {
-  seed: number; w: number; h: number; provs: Province[]; shapes: Pt[][];
+  seed: number; shape: ShapeId; w: number; h: number; provs: Province[]; shapes: Pt[][];
   borders: { a: number; b: number; line: Pt[] }[];
 }
 
@@ -21,9 +24,9 @@ export interface Seat {
 }
 export interface DivOrder { kind: 'attack' | 'hold'; target: number; since: number }
 export interface Div {
-  id: number; side: Side; corps: CorpsNo; num: number; kind: 'inf' | 'armor';
+  id: number; side: Side; corps: CorpsNo; num: number; kind: 'inf' | 'armor'; seat: number;
   loc: number; men: number; tanks: number; guns: number; org: number; dig: number;
-  supplied: boolean; outH: number;
+  supplied: boolean; outH: number; cutUntil: number;
   moveTo: number; prog: number; path: number[];
   order: DivOrder | null; excuse: string; pressedUntil: number;
   alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number;
@@ -39,20 +42,22 @@ export interface Battle {
   prov: number; atkSide: Side; atk: number[]; def: number[]; since: number; ratio: number;
 }
 export interface LogItem {
-  id: number; h: number; side: Side | -1; kind: 'radio' | 'front' | 'order' | 'career';
-  from: string; text: string; corps: CorpsNo | -1; div: number; prov: number;
+  id: number; h: number; side: Side | -1; kind: 'radio' | 'front' | 'order' | 'career' | 'chat';
+  from: string; text: string; corps: CorpsNo | -1; div: number; prov: number; /** 한 사람에게만 보이는 소식 */ to: string;
 }
 export interface Player {
-  name: string; side: Side; seat: number; // -1이면 병사
-  div: number; merit: number; trust: number; rank: number;
+  id: string; name: string; side: Side; seat: number; // -1이면 병사
+  /** 병사와 사단장의 사단. 없으면 -1 */ div: number; merit: number; trust: number; rank: number;
   kills: number; deaths: number; battles: number; wins: number;
   raidAt: number; battleAt: number; offer: Level | null; judgedAt: number;
 }
+/** 통째로 JSON이라 그대로 저장하고 전송한다. */
 export interface State {
-  v: 1; seed: number; rng: number; hour: number;
-  owner: Side[]; divs: Div[]; seats: Seat[]; sides: [SideState, SideState];
+  v: 2; seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
+  team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
+  owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];
   battles: Battle[]; log: LogItem[]; logId: number;
-  player: Player | null; winner: Side | -1 | null; endReason: string;
+  players: Player[]; /** 이긴 편(team). 무승부는 -1 */ winner: number | null; endReason: string;
 }
 export type Cmd =
   | { t: 'prod'; prod: [number, number, number] }

@@ -1,0 +1,125 @@
+import { clock, divLabel, divsOf, newState, step } from '../sim/engine';
+import { makeMap } from '../sim/map';
+import { MODES, SHAPES, modeOf } from '../sim/modes';
+import { TERRAIN_NAME, esc } from '../sim/text';
+import type { State } from '../sim/types';
+import { KINDS } from '../tac/types';
+import { MapView } from './mapView';
+import type { Cfg, Pick, Role } from './session';
+import { app, cx, fresh, press, put, typing, type Screen } from './shell';
+
+export const ROLES: { r: Role; n: string; d: string }[] = [
+  { r: 'S', n: '총사령관', d: '생산과 폭격을 정하고 두 군단에 목표를 내립니다.' },
+  { r: 'C', n: '군단장', d: '예하 사단에 공격과 방어를 명령합니다.' },
+  { r: 'D', n: '사단장', d: '사단 하나를 직접 움직입니다. 명령을 어길 수도 있습니다.' },
+  { r: 'soldier', n: '병사', d: '총을 들고 전투에 들어갑니다. 공을 세우면 사단장까지 오릅니다.' },
+];
+export const roleName = (r: Role) => ROLES.find((x) => x.r === r)!.n;
+export type Tab = 'war' | 'quick' | 'net';
+const inArtifact = 'claude' in window;
+export const PAGES = 'https://2023techacc.github.io/warsim/';
+
+/** 배경 지도. 고른 모드와 지도를 미리 보여 주고, 그 위에서 봇끼리 싸운다. */
+class Preview {
+  S!: State; key = ''; private a = 0; private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  sync(c: Cfg) {
+    const key = `${c.mode} ${c.shape} ${c.seed}`;
+    if (key === this.key) return;
+    this.key = key;
+    const M = makeMap(c.seed, c.shape);
+    this.S = newState(M, c.seed, c.mode);
+    for (let i = 0; i < 24; i++) step(this.S, M);
+    cx.view?.destroy();
+    cx.view = new MapView(app.querySelector<HTMLCanvasElement>('canvas.bg')!, M, false);
+  }
+  draw(dt: number) {
+    const v = cx.view!;
+    this.a += this.still ? 0 : dt;
+    if (this.a > 0.5) { this.a = 0; step(this.S, v.M); if (this.S.winner !== null) this.S = newState(v.M, (this.S.seed + 1) | 0, this.S.mode); }
+    v.draw(this.S, -1, dt);
+  }
+}
+const chips = (name: string, xs: [string, string][], cur: string) => `<div class="chips">${xs.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" ${press(v === cur)}>${n}</button>`).join('')}</div>`;
+const fs = (legend: string, body: string, cls = '') => `<fieldset class="${cls}"><legend>${legend}</legend>${body}</fieldset>`;
+
+function warForm(c: Cfg, k: Pick, S: State, locked: boolean): string {
+  const m = modeOf(c.mode);
+  const units = k.role === 'S' ? ['총사령부'] : k.role === 'C' ? ['1군단', '2군단'] : divsOf(S, k.side).map(divLabel);
+  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}</b><p>${m.desc}</p></div>`
+    : `${fs('모드', `${chips('mode', MODES.map((x) => [x.id, x.name]), c.mode)}<p class="desc">${m.desc}</p>`)}
+    ${fs('지도', `${chips('shape', m.shapes.map((x) => [x, SHAPES[x].name]), c.shape)}<p class="note">${SHAPES[c.shape].desc}</p>`)}`;
+  return `${top}
+    ${fs('나라', `<div class="chips fit">${m.nations.map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n.name}</button>`).join('')}</div>${m.id === 'alliance' ? `<p class="note">${m.nations[k.side].short} 편은 ${m.nations.find((_, i) => i !== k.side && m.team[i] === m.team[k.side])!.short}입니다.</p>` : ''}`, 'nat')}
+    ${fs('자리', ROLES.map((r) => `<button type="button" data-set="role" data-v="${r.r}" ${press(r.r === k.role)}><b>${r.n}</b><span>${r.d}</span></button>`).join(''), 'roles')}
+    <label>부대<select data-set="idx"${units.length < 2 ? ' disabled' : ''}>${units.map((u, i) => `<option value="${i}"${i === k.idx ? ' selected' : ''}>${u}</option>`).join('')}</select></label>`;
+}
+function quickForm(c: Cfg, k: Pick, locked: boolean): string {
+  const atk = c.attacker === k.side;
+  if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}</b><p>${KINDS[c.tac].desc}</p></div>`;
+  return `${fs('전투 종류', `${chips('tac', Object.entries(KINDS).map(([v, x]) => [v, x.name]), c.tac)}<p class="desc">${KINDS[c.tac].desc}</p>`)}
+    ${fs('지형', chips('terrain', Object.entries(TERRAIN_NAME).filter(([t]) => c.tac !== 'ambush' || t !== 'city'), c.terrain))}
+    ${c.tac === 'control' ? '' : fs('역할', `<div class="chips fit"><button type="button" data-set="atk" data-v="1" ${press(atk)}>공격</button><button type="button" data-set="atk" data-v="0" ${press(!atk)}>방어</button></div>`)}`;
+}
+
+export interface SetupHost {
+  cfg(): Cfg; pick(): Pick; name(): string; tab(): Tab; saved(): State | null; lobby(): boolean; error(): string; busy(): string; code(): string; /** 초대 링크로 들어왔는지 */ invited(): boolean;
+  set(k: string, v: string): void; go(what: string, arg?: string): void;
+}
+export function setupScreen(h: SetupHost): Screen {
+  cx.view?.destroy(); cx.view = null; fresh();
+  const pv = new Preview(), lobby = h.lobby();
+  app.innerHTML = `<main class="title"><canvas class="bg" aria-hidden="true"></canvas><form class="start">
+    ${lobby ? '<h1>대기실</h1><div class="code"></div><ul class="people"></ul>' : `<h1>장군과 병사</h1><p class="lead">한 자리는 당신이, 나머지는 성격이 다른 봇이 맡습니다.</p><nav class="tabs"></nav>`}
+    <div class="stack opt"></div>
+    ${lobby ? '<ul class="lines"></ul><div class="talk"><input name="talk" maxlength="120" placeholder="할 말" aria-label="할 말" autocomplete="off"><button type="button" data-go="talk">보내기</button></div>'
+      : `<label>이름<input name="who" maxlength="12" placeholder="무명" autocomplete="off" value="${esc(h.name())}"></label>`}
+    <div class="stack net"></div>
+    <p class="toast" role="status"></p><p class="err" role="alert" hidden></p>
+    <div class="row foot"></div></form></main>`;
+  const form = app.querySelector('form')!;
+  const refresh = () => {
+    const c = h.cfg(), k = h.pick(), ses = cx.ses, tab = h.tab(), guest = ses?.role === 'guest', busy = h.busy();
+    pv.sync(c);
+    const quick = lobby ? c.kind === 'quick' : tab === 'quick';
+    const head = lobby && !guest ? fs('무엇을 할까요', chips('kind', [['war', '전쟁'], ['quick', '바로 전투']], c.kind)) : '';
+    const side = lobby && quick ? fs('편', `<div class="chips fit">${['벨로아', '카르덴'].map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n}</button>`).join('')}</div>`, 'nat') : '';
+    if (!typing() || !document.activeElement?.closest('.opt')) put('.opt', !lobby && tab === 'net' ? '' : head + side + (quick ? quickForm(c, k, guest) : warForm(c, k, pv.S, guest)));
+    const err = app.querySelector<HTMLElement>('.err')!;
+    err.textContent = h.error(); err.hidden = !h.error();
+    if (!lobby) {
+      put('.tabs', ([['war', '전쟁'], ['quick', '바로 전투'], ['net', '친구와 하기']] as const).map(([v, n]) => `<button type="button" data-set="tab" data-v="${v}" ${press(v === tab)}>${n}</button>`).join(''));
+      const s = h.saved(), hostBtn = `<button type="button"${h.invited() ? '' : ' class="go"'} data-go="host"${busy ? ' disabled' : ''}>${busy === 'host' ? '방을 만드는 중' : h.invited() ? '내 방 만들기' : '방 만들기'}</button>`;
+      if (!typing()) put('.net', tab !== 'net' ? '' : inArtifact
+        ? `<p>친구와 하기는 브라우저끼리 직접 연결하는 방식이라 이 화면에서는 막혀 있습니다. 깃허브 페이지에서 여십시오.</p><p class="note">${PAGES}</p>`
+        : `<p class="desc">방을 만든 사람의 브라우저가 게임을 돌리고, 친구들은 코드나 링크로 들어옵니다. 함께 지휘하거나 같은 전장에서 싸울 수 있습니다.</p>
+          ${h.invited() ? '' : hostBtn}
+          <div class="joinrow"><input name="room" maxlength="6" placeholder="방 코드 6자리" aria-label="방 코드" autocomplete="off" value="${esc(h.code())}"><button type="button"${h.invited() ? ' class="go"' : ''} data-go="join"${busy ? ' disabled' : ''}>${busy === 'join' ? '연결하는 중' : '들어가기'}</button></div>${h.invited() ? hostBtn : ''}`);
+      put('.foot', tab === 'net' ? '' : `<button class="go" type="submit">${tab === 'war' ? '전선으로' : '전투 시작'}</button>${tab === 'war' && s ? `<button type="button" data-go="load">이어하기 (${clock(s.hour).day}일차)</button>` : ''}`);
+      return;
+    }
+    put('.code', `<span>방 코드</span><b>${ses!.code}</b><button type="button" data-go="copy">링크 복사</button>`);
+    const m = modeOf(c.mode);
+    put('.people', ses!.people.map((p) => `<li><b class="n${p.pick.side}">${esc(p.name)}${p.id === ses!.me ? ' (나)' : p.host ? ' (방장)' : ''}</b><span>${quick ? (p.pick.side ? '카르덴' : '벨로아') : `${m.nations[p.pick.side]?.short ?? ''} ${p.pick.role === 'C' ? `${p.pick.idx + 1}군단장` : p.pick.role === 'S' ? '총사령관' : `제${p.pick.idx + 1}사단 ${p.pick.role === 'D' ? '사단장' : '병사'}`}`}</span></li>`).join(''));
+    put('.lines', ses!.chat.slice(-20).map((x) => `<li><b>${esc(x.from)}</b>${esc(x.text)}</li>`).join(''));
+    put('.foot', `${guest ? '<p class="note">방장이 시작하기를 기다리고 있습니다.</p>' : `<button class="go" type="submit">${quick ? '전투 시작' : '전쟁 시작'}</button>`}<button type="button" data-go="leave">나가기</button>`);
+  };
+  form.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest('button');
+    if (b?.dataset.set) h.set(b.dataset.set, b.dataset.v!);
+    if (b?.dataset.go) h.go(b.dataset.go, b.dataset.go === 'talk' ? talk() : b.dataset.go === 'join' ? form.querySelector<HTMLInputElement>('[name=room]')!.value : undefined);
+  };
+  const talk = () => { const i = form.querySelector<HTMLInputElement>('[name=talk]')!, v = i.value; i.value = ''; return v; };
+  form.onchange = (e) => { const t = e.target as HTMLSelectElement; if (t.dataset.set) { t.blur(); h.set(t.dataset.set, t.value); } };
+  form.oninput = (e) => { const t = e.target as HTMLInputElement; if (t.name === 'who') h.set('name', t.value); if (t.name === 'room') h.set('room', t.value); };
+  form.onkeydown = (e) => {
+    const t = e.target as HTMLInputElement;
+    if (e.key !== 'Enter' || e.isComposing || !t.name) return;
+    if (t.name === 'talk') { e.preventDefault(); h.go('talk', talk()); }
+    if (t.name === 'room') { e.preventDefault(); h.go('join', t.value); }
+  };
+  form.onsubmit = (e) => { e.preventDefault(); h.go('start'); };
+  let tt = 0;
+  const toast = (m: string) => { app.querySelector('.toast')!.textContent = m; tt = 4; };
+  refresh();
+  return { refresh, toast, draw(dt) { if (tt > 0 && (tt -= dt) <= 0) app.querySelector('.toast')!.textContent = ''; pv.draw(dt); } };
+}

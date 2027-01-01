@@ -1,46 +1,78 @@
 import { expect, test } from 'vitest';
-import { applyResult, joinable, makeSetup } from '../src/sim/bridge';
-import { addMerit, newState, step, takeSeat } from '../src/sim/engine';
+import { applyResult, battleSetup, joinable, kindOf, opSetup, raidTargets } from '../src/sim/bridge';
+import { addMerit, newPlayer, newState, step, takeSeat } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
 import { josa } from '../src/sim/text';
+import type { ModeId, ShapeId } from '../src/sim/types';
+import type { TacResult, TacSetup, TSide } from '../src/tac/types';
 
-function untilBattle(seed: number) {
-  const M = makeMap(seed), S = newState(M, seed);
-  S.player = { name: '나', side: 0, seat: -1, div: 0, merit: 0, trust: 60, rank: 0, kills: 0, deaths: 0, battles: 0, wins: 0, raidAt: 0, battleAt: 0, offer: null, judgedAt: 0 };
-  takeSeat(S, 'soldier', 1);
-  while (!joinable(S)) step(S, M);
-  return { M, S, b: joinable(S)! };
+function untilBattle(seed: number, side = 0) {
+  const M = makeMap(seed), S = newState(M, seed), p = newPlayer('me', '나', side);
+  S.players.push(p);
+  takeSeat(S, p, 'soldier', 1);
+  while (!joinable(S, p)) step(S, M);
+  return { M, S, p, b: joinable(S, p)! };
 }
+const result = (t: TacSetup, side: TSide, won: boolean, kills = 9): TacResult => {
+  const winner = (won ? side : 1 - side) as TSide;
+  return { winner, quit: false, losses: side ? [40, 20] : [20, 40], humans: [{ pid: 'me', side, kills, deaths: 1, captures: 2, quit: false, won }] };
+};
 test('병사가 이기면 적 조직력이 꺾이고 공훈과 계급이 오른다', () => {
-  const { M, S, b } = untilBattle(77);
-  const t = makeSetup(S, M, b.prov, false);
-  const foe = (b.atkSide === 0 ? b.def : b.atk).map((i) => S.divs[i]), ours = S.divs[1];
-  const org = foe[0].org, mine = ours.org;
-  applyResult(S, M, t, { won: true, quit: false, kills: 9, deaths: 1, captures: 2, losses: [20, 40] });
-  expect(foe[0].org).toBeLessThan(org - 10);
-  expect(org - foe[0].org).toBeGreaterThan(mine - ours.org);
-  expect(S.player!.merit).toBe(9 * 2 + 16 + 25);
-  expect(S.player!.rank).toBe(2);
-  expect(joinable(S)).toBe(null); // 같은 전투에 연달아 들어갈 수 없다
+  const { M, S, p, b } = untilBattle(77), t = battleSetup(S, M, b);
+  const foe = S.divs[(b.atkSide === 0 ? b.def : b.atk)[0]], ours = S.divs[1], org = foe.org, mine = ours.org;
+  const rep = applyResult(S, M, t, result(t, 0, true));
+  expect(org - foe.org).toBeGreaterThan(10);
+  expect(org - foe.org).toBeGreaterThan(mine - ours.org);
+  expect(p.merit).toBe(9 * 2 + 16 + 25);
+  expect(p.rank).toBe(2);
+  expect(rep.get('me')!.title).toBe('승리');
+  expect(joinable(S, p)).toBe(null); // 같은 전투에 연달아 들어갈 수 없다
 });
 test('지친 수비대는 전투에서 지면 바로 물러난다', () => {
   for (let s = 1; s < 40; s++) {
     const { M, S, b } = untilBattle(s * 13);
     if (b.atkSide !== 0) continue;
-    const t = makeSetup(S, M, b.prov, false);
+    const t = battleSetup(S, M, b);
     for (const i of b.def) S.divs[i].org = 20;
-    applyResult(S, M, t, { won: true, quit: false, kills: 1, deaths: 0, captures: 1, losses: [5, 30] });
+    applyResult(S, M, t, result(t, 0, true));
     for (const i of b.def) expect(!S.divs[i].alive || S.divs[i].loc !== b.prov).toBe(true);
     return;
   }
   throw new Error('공격 전투를 찾지 못함');
 });
+test('매복에 성공하면 적 보급이 끊기고, 호위에 성공하면 우리 사단이 회복한다', () => {
+  for (let s = 1; s < 60; s++) {
+    const M = makeMap(s), S = newState(M, s), p = newPlayer('me', '나', 0);
+    S.players.push(p); takeSeat(S, p, 'soldier', 1);
+    for (let i = 0; i < 30 && !raidTargets(S, M, p).length; i++) step(S, M);
+    const to = raidTargets(S, M, p)[0];
+    if (to === undefined) continue;
+    const a = opSetup(S, M, p, to, 'ambush'), e = opSetup(S, M, p, to, 'escort');
+    expect([a.attacker, e.attacker]).toEqual([0, 1]);
+    applyResult(S, M, a, result(a, 0, true));
+    for (const i of a.def) expect(S.divs[i].cutUntil).toBe(S.hour + 36);
+    const d = S.divs[p.div]; d.org = 50; d.men = 60;
+    applyResult(S, M, e, result(e, 0, true));
+    expect([d.org, d.men]).toEqual([68, 68]);
+    return;
+  }
+  throw new Error('작전할 곳을 찾지 못함');
+});
+test('모드와 지도에 따라 여러 전투 종류가 나온다', () => {
+  const seen = new Set<string>();
+  const go = (mode: ModeId, shape: ShapeId, seed: number) => {
+    const M = makeMap(seed, shape), S = newState(M, seed, mode);
+    while (S.winner === null && S.hour < 480) { step(S, M); for (const b of S.battles) seen.add(kindOf(S, M, b)); }
+  };
+  go('classic', 'continent', 3); go('classic', 'isles', 4); go('tri', 'tri', 5); go('civil', 'lake', 6);
+  expect([...seen].sort()).toEqual(['assault', 'control', 'landing', 'siege']);
+}, 30000);
 test('공훈을 채우면 사단장 승진을 제안받고 자리를 넘겨받는다', () => {
-  const { S } = untilBattle(5);
-  addMerit(S, 230);
-  expect(S.player!.offer).toBe('D');
-  takeSeat(S, 'D', 1);
-  expect(S.seats[S.player!.seat]).toMatchObject({ human: true, name: '나', level: 'D', idx: 1 });
+  const { S, p } = untilBattle(5);
+  addMerit(S, p, 230);
+  expect(p.offer).toBe('D');
+  takeSeat(S, p, 'D', 1);
+  expect(S.seats[p.seat]).toMatchObject({ human: true, name: '나', level: 'D', idx: 1 });
 });
 test('조사', () => {
   expect([josa('크라스', '을'), josa('오르벤', '을'), josa('엘름', '으로'), josa('시벨', '으로')]).toEqual(['크라스를', '오르벤을', '엘름으로', '시벨로']);
