@@ -1,6 +1,7 @@
 import './style.css';
 import { clock, upgrade } from '../sim/engine';
-import { MODES } from '../sim/modes';
+import { makeMap } from '../sim/map';
+import { CUSTOM, modeWith } from '../sim/modes';
 import type { BotLevel, ModeId, ShapeId, State, Terrain } from '../sim/types';
 import { cleanCode, steadyClock } from '../net/link';
 import { openBattle } from '../tac/game';
@@ -8,11 +9,12 @@ import type { TacKind, TSide } from '../tac/types';
 import { Session, newCfg, type Pick, type Role, type Ui } from './session';
 import { divCount } from '../sim/rules';
 import { editQuick, editRules, settle } from './rulesEdit';
+import { editWorld } from './worldEdit';
 import { setupScreen, type Tab } from './setup';
 import { app, cx, storage, type Screen } from './shell';
 import { copyLink, warScreen, type WarScreen } from './war';
 
-const KEY = 'warsim.save.v1', NAME = 'warsim.name', LEVEL = 'warsim.level', RULES = 'warsim.rules.', TRAINED = 'warsim.trained.', ME = 'warsim.id';
+const KEY = 'warsim.save.v1', NAME = 'warsim.name', LEVEL = 'warsim.level', RULES = 'warsim.rules.', WORLD = 'warsim.world', TRAINED = 'warsim.trained.', ME = 'warsim.id';
 interface Hot { ready?(f: (d: unknown) => void): void; snapshot?(f: () => unknown): void; data?: unknown }
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
@@ -33,7 +35,7 @@ const name = () => form.name.trim() || '무명';
 function leave(error = '') {
   cx.game?.destroy(); cx.game = null;
   cx.ses?.destroy(); cx.ses = null; war = null;
-  form.error = error; form.busy = ''; form.cfg.seed = (Math.random() * 1e9) | 0; form.saved = load();
+  form.error = error; form.busy = ''; if (form.cfg.mode !== 'custom') form.cfg.seed = (Math.random() * 1e9) | 0; form.saved = load();
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   setup();
 }
@@ -46,15 +48,14 @@ function setup() {
     lobby: () => !!cx.ses?.multi, set, go,
   });
 }
-function set(k: string, v: string) {
+function set(k: string, v: string): string | void {
   const ses = cx.ses?.multi ? cx.ses : null, cfg = ses ? ses.cfg : form.cfg, pick = { ...(ses ? ses.people.find((p) => p.id === ses.me)?.pick ?? form.pick : form.pick) };
   const put = (c: Partial<typeof cfg>) => {
     if (ses) { if (ses.boss) ses.setCfg(c); return; }
     Object.assign(form.cfg, c);
-    const m = MODES.find((x) => x.id === form.cfg.mode)!;
     settle(form.cfg, c);
-    if (form.pick.side >= m.nations.length) form.pick.side = 0;
-    form.pick.idx = Math.min(form.pick.idx, divCount(form.cfg.mode, form.cfg.rules, form.pick.side) - 1);
+    if (form.pick.side >= modeWith(form.cfg.mode, form.cfg.world).nations.length) form.pick.side = 0;
+    form.pick.idx = Math.min(form.pick.idx, divCount(form.cfg.mode, form.cfg.rules, form.pick.side, form.cfg.world) - 1);
   };
   const seat = (p: Pick) => { if (ses) ses.pick(p); else form.pick = p; };
   switch (k) {
@@ -62,7 +63,19 @@ function set(k: string, v: string) {
     case 'room': form.code = cleanCode(v); return;
     case 'tab': form.tab = v as Tab; form.error = ''; break;
     case 'kind': put({ kind: v as 'war' }); break;
-    case 'mode': put({ mode: v as ModeId }); break;
+    case 'mode': {
+      // 지난번에 짜 둔 구성이 있으면 그 지도까지 되살린다.
+      const old = v === 'custom' && cfg.mode !== v ? parse(storage.get(WORLD)) as Partial<typeof cfg> | null : null;
+      put({ mode: v as ModeId, ...(old?.world && Number.isInteger(old.seed) && CUSTOM.shapes.includes(old.shape as ShapeId) ? { seed: old.seed, shape: old.shape, world: old.world } : {}) });
+      break;
+    }
+    case 'seed': put({ seed: (Math.random() * 1e9) | 0 }); break;
+    case 'world': {
+      const w = editWorld(cfg, makeMap(cfg.seed, cfg.shape, cfg.world), v);
+      if (typeof w === 'string') { screen?.refresh(); return w; }
+      put({ world: w }); storage.set(WORLD, JSON.stringify({ seed: cfg.seed, shape: cfg.shape, world: w }));
+      break;
+    }
     case 'shape': put({ shape: v as ShapeId }); break;
     case 'tac': put({ tac: v as TacKind, ...(v === 'ambush' && cfg.terrain === 'city' ? { terrain: 'forest' as Terrain } : {}) }); break;
     case 'terrain': put({ terrain: v as Terrain }); break;

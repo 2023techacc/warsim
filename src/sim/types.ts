@@ -1,8 +1,8 @@
 export type Pt = [number, number];
 /** 나라 번호 */
 export type Side = number;
-export type ModeId = 'classic' | 'tri' | 'alliance' | 'civil' | 'invasion';
-export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'steppe' | 'forest' | 'metro' | 'isthmus' | 'channel' | 'diagonal' | 'fjord' | 'pocket' | 'tri' | 'tribay' | 'quad' | 'quadsea';
+export type ModeId = 'classic' | 'tri' | 'alliance' | 'civil' | 'invasion' | 'custom';
+export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'steppe' | 'forest' | 'metro' | 'isthmus' | 'channel' | 'diagonal' | 'fjord' | 'pocket' | 'island' | 'horseshoe' | 'peninsula' | 'plateau' | 'wild' | 'giant' | 'wild3' | 'twoisles' | 'wild4' | 'tri' | 'tribay' | 'quad' | 'quadsea';
 export type CorpsNo = 0 | 1;
 /** 0 쉬움, 1 보통, 2 어려움 */
 export type BotLevel = 0 | 1 | 2;
@@ -12,10 +12,16 @@ export interface Province {
   id: number; x: number; y: number; c: number; r: number; name: string;
   terrain: Terrain; vp: number; adj: number[]; /** adj 가운데 해협 건너편 */ sea: number[]; home: Side; capital: boolean;
 }
+/** 직접 짠 나라 구성. 도시 번호는 지역 번호 순서 */
+export interface World {
+  /** 도시마다 주인 */ own: Side[]; /** 나라마다 수도(도시 번호). 길이가 곧 나라 수 */ cap: number[];
+  /** 만든 동맹 수. 0이면 서로 모두 적 */ ally: number; /** 나라마다 든 동맹. 혼자면 -1 */ team: number[];
+}
 /** 시드만 있으면 다시 만들 수 있어서 저장하지 않는다. */
 export interface WorldMap {
   seed: number; shape: ShapeId; w: number; h: number; provs: Province[]; shapes: Pt[][];
   borders: { a: number; b: number; line: Pt[] }[];
+  /** 직접 짠 나라 구성 */ world?: World; /** 수도와 끊긴 땅이 있는 채로 시작하는지 */ split?: boolean;
 }
 
 export type Level = 'S' | 'C' | 'D';
@@ -26,7 +32,7 @@ export interface Seat {
 }
 export interface DivOrder { kind: 'attack' | 'hold'; target: number; since: number }
 export interface Div {
-  id: number; side: Side; corps: CorpsNo; num: number; kind: 'inf' | 'armor'; seat: number;
+  id: number; side: Side; corps: CorpsNo; num: number; kind: 'inf' | 'armor'; /** 편제 번호 */ tpl?: number; seat: number;
   loc: number; men: number; tanks: number; guns: number; org: number; dig: number;
   supplied: boolean; outH: number; cutUntil: number;
   moveTo: number; prog: number; path: number[];
@@ -60,16 +66,18 @@ export interface Player {
 }
 /** 사단 하나의 대대 수 */
 export interface Tpl { inf: number; arm: number; art: number }
+/** 편제 하나와, 그 편제로 만들 사단 수 */
+export interface Unit extends Tpl { n: number }
 /** 세부 설정: 나라마다 다르게 정할 수 있는 것 */
 export interface NationRules {
-  /** 보병사단 수 */ inf: number; /** 기갑사단 수 */ armor: number; /** 보병사단, 기갑사단 편제 */ tpl: [Tpl, Tpl];
+  army: Unit[];
   /** 생산력 % */ prod: number; /** 시작 재고 0 없음, 1 보통, 2 넉넉 */ stock: number; /** 폭격기 한도 */ air: number; /** 지휘관 능력 0 서투름, 1 보통, 2 정예 */ staff: number;
 }
 export interface Rules { days: number; nations: NationRules[] }
 /** 통째로 JSON이라 그대로 저장하고 전송한다. */
 export interface State {
   v: 2; /** 사람이 없는 편 봇의 난이도 */ level: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
-  /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules;
+  /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules; /** 직접 짠 나라 구성 */ world?: World;
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
   owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];

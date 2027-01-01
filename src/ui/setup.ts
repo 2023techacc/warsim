@@ -1,9 +1,10 @@
 import { clock, divLabel, divsOf, newState, step } from '../sim/engine';
 import { makeMap } from '../sim/map';
-import { LEVELS, MODES, SHAPES, modeOf } from '../sim/modes';
+import { CUSTOM, LEVELS, MODES, ODD, SHAPES, modeWith } from '../sim/modes';
 import { TERRAIN_NAME, esc } from '../sim/text';
-import type { State } from '../sim/types';
+import type { ShapeId, State } from '../sim/types';
 import { KINDS } from '../tac/types';
+import { Atlas, worldNote } from './atlas';
 import { MapView } from './mapView';
 import { quickRulesForm, rulesForm, rulesNote } from './rules';
 import type { Cfg, Pick, Role } from './session';
@@ -25,13 +26,15 @@ export const PAGES = 'https://2023techacc.github.io/warsim/';
 class Preview {
   S!: State; key = ''; private a = 0; private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   sync(c: Cfg) {
-    const key = `${c.mode} ${c.shape} ${c.seed} ${JSON.stringify(c.rules)}`;
+    const key = `${c.mode} ${c.shape} ${c.seed} ${JSON.stringify([c.rules, c.world])}`;
     if (key === this.key) return;
     this.key = key;
-    const M = makeMap(c.seed, c.shape);
+    const M = makeMap(c.seed, c.shape, c.world), old = cx.view;
     this.S = newState(M, c.seed, c.mode, 1, c.rules);
     for (let i = 0; i < 24; i++) step(this.S, M);
-    cx.view?.destroy();
+    // 나라만 바뀌었으면 지형 그림은 다시 그리지 않는다.
+    if (old && old.M.seed === M.seed && old.M.shape === M.shape) { old.M = M; return; }
+    old?.destroy();
     cx.view = new MapView(app.querySelector<HTMLCanvasElement>('canvas.bg')!, M, false);
   }
   draw(dt: number) {
@@ -42,17 +45,20 @@ class Preview {
   }
 }
 const chips = (name: string, xs: [string, string][], cur: string) => `<div class="chips">${xs.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" ${press(v === cur)}>${n}</button>`).join('')}</div>`;
+const shapes = (xs: ShapeId[], c: Cfg) => chips('shape', xs.map((x) => [x, SHAPES[x].name]), c.shape);
 const fs = (legend: string, body: string, cls = '') => `<fieldset class="${cls}"><legend>${legend}</legend>${body}</fieldset>`;
 
 function warForm(c: Cfg, k: Pick, S: State, locked: boolean): string {
-  const m = modeOf(c.mode);
+  const m = modeWith(c.mode, c.world), custom = m.id === 'custom', t = m.team;
+  const mates = m.nations.filter((_, i) => i !== k.side && t[i] === t[k.side]).map((n) => n.short);
   const units = k.role === 'S' ? ['총사령부'] : k.role === 'C' ? ['1군단', '2군단'] : divsOf(S, k.side).map(divLabel);
-  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}, ${LEVELS[c.level].name}</b><p>${m.desc}</p></div>${rulesNote(c, false)}`
-    : `${fs('모드', `${chips('mode', MODES.map((x) => [x.id, x.name]), c.mode)}<p class="desc">${m.desc}</p>`)}
-    ${fs('지도', `${chips('shape', m.shapes.map((x) => [x, SHAPES[x].name]), c.shape)}<p class="note">${SHAPES[c.shape].desc}</p>`)}`;
+  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}, ${LEVELS[c.level].name}</b>${custom ? worldNote(c) : `<p>${m.desc}</p>`}</div>${rulesNote(c, false)}`
+    : `${fs('모드', `${chips('mode', [...MODES, CUSTOM].map((x) => [x.id, x.name]), c.mode)}<p class="desc">${m.desc}</p>`)}
+    ${fs('지도', `${shapes(m.shapes.filter((x) => !ODD.includes(x)), c)}${custom ? '' : '<p class="sub2">나라마다 조건이 다른 지도</p>'}${shapes(m.shapes.filter((x) => ODD.includes(x)), c)}<p class="note">${SHAPES[c.shape].desc}</p><button type="button" data-set="seed" data-v="1">지도 다시 뽑기</button>`)}
+    ${custom ? fs('나라 구성', `<button type="button" class="go" data-go="atlas">지도에서 나라 나누기</button>${worldNote(c)}`) : ''}`;
   return `${top}
     ${locked ? '' : level(c)}
-    ${fs('나라', `<div class="chips fit">${m.nations.map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n.name}</button>`).join('')}</div>${m.id === 'alliance' ? `<p class="note">${m.nations[k.side].short} 편은 ${m.nations.find((_, i) => i !== k.side && m.team[i] === m.team[k.side])!.short}입니다.</p>` : ''}`, 'nat')}
+    ${fs('나라', `<div class="chips fit">${m.nations.map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${m.nations.length > 4 ? n.short : n.name}</button>`).join('')}</div>${mates.length ? `<p class="note">${m.nations[k.side].short}의 동맹은 ${mates.join(', ')}입니다.</p>` : ''}`, 'nat')}
     ${fs('자리', ROLES.map((r) => `<button type="button" data-set="role" data-v="${r.r}" ${press(r.r === k.role)}><b>${r.n}</b><span>${r.d}</span></button>`).join(''), 'roles')}
     ${locked ? '' : rulesForm(c)}
     <label>부대<select data-set="idx"${units.length < 2 ? ' disabled' : ''}>${units.map((u, i) => `<option value="${i}"${i === k.idx ? ' selected' : ''}>${u}</option>`).join('')}</select></label>`;
@@ -69,11 +75,12 @@ function quickForm(c: Cfg, k: Pick, locked: boolean): string {
 
 export interface SetupHost {
   cfg(): Cfg; pick(): Pick; name(): string; tab(): Tab; saved(): State | null; lobby(): boolean; error(): string; busy(): string; code(): string; /** 마친 훈련 */ trained(k: 'drill' | 'lesson'): boolean; /** 처음 온 사람인지 */ newbie(): boolean; /** 초대 링크로 들어왔는지 */ invited(): boolean;
-  set(k: string, v: string): void; go(what: string, arg?: string): void;
+  set(k: string, v: string): string | void; go(what: string, arg?: string): void;
 }
 export function setupScreen(h: SetupHost): Screen {
   cx.view?.destroy(); cx.view = null; fresh();
   const pv = new Preview(), lobby = h.lobby();
+  let atlas: Atlas | null = null;
   app.innerHTML = `<main class="title"><canvas class="bg" aria-hidden="true"></canvas><form class="start">
     ${lobby ? '<h1>대기실</h1><div class="code"></div><ul class="people"></ul>' : `<h1>장군과 병사</h1><p class="lead">한 자리는 당신이, 나머지는 성격이 다른 봇이 맡습니다.</p><nav class="tabs"></nav><div class="tip"></div>`}
     <div class="stack opt"></div>
@@ -87,6 +94,7 @@ export function setupScreen(h: SetupHost): Screen {
     .map(([k, n, d]) => `<div class="ops"><b>${n}${h.trained(k) ? ' <small>마침</small>' : ''}</b><p>${d}</p><button type="button" class="${h.trained(k) ? '' : 'go'}" data-go="${k}">${h.trained(k) ? '다시 하기' : '시작하기'}</button></div>`).join('');
   const refresh = () => {
     const c = h.cfg(), k = h.pick(), ses = cx.ses, tab = h.tab(), guest = ses?.role === 'guest', busy = h.busy();
+    if (atlas) { atlas.refresh(); if (atlas) return; }
     pv.sync(c);
     const quick = lobby ? c.kind === 'quick' : tab === 'quick';
     const head = lobby && !guest ? fs('무엇을 할까요', chips('kind', [['war', '전쟁'], ['quick', '바로 전투']], c.kind)) : '';
@@ -107,13 +115,18 @@ export function setupScreen(h: SetupHost): Screen {
       return;
     }
     put('.code', `<span>방 코드</span><b>${ses!.code}</b><button type="button" data-go="copy">링크 복사</button>`);
-    const m = modeOf(c.mode);
+    const m = modeWith(c.mode, c.world);
     put('.people', ses!.people.map((p) => `<li><b class="n${p.pick.side}">${esc(p.name)}${p.id === ses!.me ? ' (나)' : p.host ? ' (방장)' : ''}</b><span>${quick ? (p.pick.side ? '카르덴' : '벨로아') : `${m.nations[p.pick.side]?.short ?? ''} ${p.pick.role === 'C' ? `${p.pick.idx + 1}군단장` : p.pick.role === 'S' ? '총사령관' : `제${p.pick.idx + 1}사단 ${p.pick.role === 'D' ? '사단장' : '병사'}`}`}</span></li>`).join(''));
     put('.lines', ses!.chat.slice(-20).map((x) => `<li><b>${esc(x.from)}</b>${esc(x.text)}</li>`).join(''));
     put('.foot', `${guest ? '<p class="note">방장이 시작하기를 기다리고 있습니다.</p>' : `<button class="go" type="submit">${quick ? '전투 시작' : '전쟁 시작'}</button>`}<button type="button" data-go="leave">나가기</button>`);
   };
   form.onclick = (e) => {
     const b = (e.target as HTMLElement).closest('button');
+    if (b?.dataset.go === 'atlas') {
+      const close = () => { atlas?.destroy(); atlas = null; refresh(); form.querySelector<HTMLElement>('[data-go=atlas]')?.focus({ preventScroll: true }); };
+      atlas ??= new Atlas(app.querySelector('main')!, h.cfg, (v) => h.set('world', v) ?? '', close);
+      return;
+    }
     if (b?.dataset.set) h.set(b.dataset.set, b.dataset.v!);
     if (b?.dataset.go) h.go(b.dataset.go, b.dataset.go === 'talk' ? talk() : b.dataset.go === 'join' ? form.querySelector<HTMLInputElement>('[name=room]')!.value : undefined);
   };
@@ -130,5 +143,5 @@ export function setupScreen(h: SetupHost): Screen {
   let tt = 0;
   const toast = (m: string) => { app.querySelector('.toast')!.textContent = m; tt = 4; };
   refresh();
-  return { refresh, toast, draw(dt) { if (tt > 0 && (tt -= dt) <= 0) app.querySelector('.toast')!.textContent = ''; pv.draw(dt); } };
+  return { refresh, toast, draw(dt) { if (tt > 0 && (tt -= dt) <= 0) app.querySelector('.toast')!.textContent = ''; if (atlas) atlas.draw(dt); else pv.draw(dt); } };
 }

@@ -2,7 +2,7 @@ import { PROMOTE_AT, RANKS, RANK_AT, battleOf, clock, divLabel, divsOf, enemiesA
 import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
 import { LEVELS, modeOf } from '../sim/modes';
 import { OPS_NAME } from '../sim/ops';
-import { airMax, capOf } from '../sim/rules';
+import { airMax, capOf, tplOf } from '../sim/rules';
 import { TERRAIN_NAME, esc, josa } from '../sim/text';
 import type { BotLevel, Cmd, CorpsNo, Div, Player, State } from '../sim/types';
 import { KINDS } from '../tac/types';
@@ -54,7 +54,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     if (!d.alive) return `<article class="div off"><h3>${divLabel(d)}</h3><p>재편성 중. ${Math.ceil((d.rebuildAt - S.hour) / 24)}일 뒤 복귀합니다.</p></article>`;
     return `<article class="div${view.picked.has(d.id) ? ' on' : ''}"><h3>${divLabel(d)} <small>${M.provs[d.loc].name}, ${fightNote(S, d)}</small></h3>
       <p class="who">${who(S, d)}</p>${bar('조직력', d.org, 'org')}${bar('병력', (d.men / capOf(S, d)[0]) * 100, 'men')}
-      <p class="kit">전차 ${Math.round(d.tanks)} · 포 ${Math.round(d.guns)} · 참호 ${Math.round(d.dig * 100)}%${d.supplied ? '' : ' · <strong class="bad">보급 끊김</strong>'}</p>
+      <p class="kit">${S.rules ? `보병 ${tplOf(S, d).inf}, 전차 ${tplOf(S, d).arm}, 포병 ${tplOf(S, d).art}대대 · ` : ''}전차 ${Math.round(d.tanks)} · 포 ${Math.round(d.guns)} · 참호 ${Math.round(d.dig * 100)}%${d.supplied ? '' : ' · <strong class="bad">보급 끊김</strong>'}</p>
       <p class="ord">${d.order ? `명령: ${M.provs[d.order.target].name} ${d.order.kind === 'attack' ? '공격' : '방어'}` : '받은 명령 없음'}</p>${d.excuse ? `<q>${d.excuse}</q>` : ''}${extra}</article>`;
   };
   const battleBox = (S: State, p: Player) => {
@@ -171,15 +171,17 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     }
     if (help && p) {
       const lv = playerLevel(S, p), m = modeOf(S.mode), days = Math.round(S.endHour / 24), hold = m.holdout !== undefined;
+      const who = (ally: boolean) => S.names.filter((_, i) => i !== p.side && hostile(S, i, p.side) !== ally).map((x) => x.short).join(', ');
+      const desc = m.id === 'custom' ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ''}` : m.desc;
       const t: Record<Role, string> = {
         soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? '' : '기다리기 지루하면 빨리감기를 쓰거나 '}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다.`,
         D: '지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.',
         C: '카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.',
         S: '지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다.',
       };
-      return `<h2>${m.name}, ${roleName(lv)}</h2><p>${m.desc}</p><p>${t[lv]}</p>
+      return `<h2>${m.name}, ${roleName(lv)}</h2><p>${desc}</p><p>${t[lv]}</p>
         <p>${hold ? `공격 쪽은 ${days}일 안에 수도를 빼앗아야 합니다.` : S.names.length === 2 ? `적 수도를 점령하거나 적의 도시 대부분을 빼앗으면 이깁니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.` : `수도를 잃은 나라는 항복하고 땅은 점령국이 가져갑니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.`}</p>
-        <p>보급은 수도${m.cityBase ? '나 도시' : ''}와 이어진 땅에만 닿습니다. 길이 끊긴 사단은 빠르게 약해지고, 물러날 곳이 없으면 항복합니다.</p>
+        <p>보급은 수도${m.cityBase || M.split ? '나 도시' : ''}와 이어진 땅에만 닿습니다. 길이 끊긴 사단은 빠르게 약해지고, 물러날 곳이 없으면 항복합니다.</p>
         ${multi ? '<p>누군가 전투에 들어가면 전쟁의 시간은 멈추고, 같은 편이나 상대편도 그 전장에 들어올 수 있습니다.</p>' : ''}<button class="go" data-k="start">${multi ? '확인' : '시작하기'}</button>`;
     }
     if (menu) return `<h2>메뉴</h2>${multi ? `<p>방 코드 <b>${ses.code}</b>. 중간에 들어온 친구도 봇의 자리를 맡을 수 있습니다.</p><ul class="people">${ses.people.map((q) => `<li><b>${esc(q.name)}</b><span>${seatName(S, q.id)}</span></li>`).join('')}</ul>` : '<p>진행 상황은 이 브라우저에 자동 저장됩니다.</p>'}

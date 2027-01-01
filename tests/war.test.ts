@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { apply, capitalOf, findPath, hostile, newPlayer, newState, seatId, step, takeSeat, upgrade } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
-import { MODES } from '../src/sim/modes';
+import { MODES, ODD } from '../src/sim/modes';
 import type { ModeId, ShapeId, Side, State } from '../src/sim/types';
 
 const game = (seed: number, mode: ModeId = 'classic', shape: ShapeId = 'continent') => { const M = makeMap(seed, shape); return { M, S: newState(M, seed * 7, mode) }; };
@@ -21,7 +21,7 @@ describe('모드', () => {
       expect(S.divs.length).toBe(mode.nations.reduce((a, n) => a + n.divs, 0));
       for (const d of S.divs) { expect(S.owner[d.loc]).toBe(d.side); expect(S.seats[d.seat]).toMatchObject({ side: d.side, level: 'D', idx: d.num - 1 }); }
       for (const i of mode.nations.keys()) expect(S.owner[capitalOf(M, i).id]).toBe(i);
-      if (mode.id !== 'invasion') { const n = mode.nations.map((_, i) => S.owner.filter((o) => o === i).length); expect(Math.max(...n)).toBe(Math.min(...n)); }
+      if (mode.id !== 'invasion' && !ODD.includes(shape)) { const n = mode.nations.map((_, i) => S.owner.filter((o) => o === i).length); expect(Math.max(...n)).toBe(Math.min(...n)); }
       while (S.winner === null) {
         step(S, M);
         for (const p of M.provs) { const t = new Set(S.divs.filter((d) => d.alive && d.loc === p.id).map((d) => S.team[d.side])); if (t.size > 1) throw new Error('적과 아군이 같은 지역에 있음'); }
@@ -29,7 +29,7 @@ describe('모드', () => {
       }
       wins.set(S.winner, (wins.get(S.winner) ?? 0) + 1);
     }
-    expect(Math.max(...wins.values())).toBeLessThan(8);
+    if (!ODD.includes(shape)) expect(Math.max(...wins.values())).toBeLessThan(8);
   }, 30000);
 });
 

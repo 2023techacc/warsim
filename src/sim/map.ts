@@ -1,7 +1,8 @@
 import { Delaunay } from 'd3-delaunay';
 import { MORE_NAMES, PROV_NAMES } from './text';
 import { rand, range, shuffled } from './rng';
-import type { Province, Pt, ShapeId, Side, Terrain, WorldMap } from './types';
+import type { Province, Pt, ShapeId, Side, Terrain, World, WorldMap } from './types';
+import { citiesOf, fitWorld, isSplit, paintLand, teamsOf } from './world';
 
 const CW = 124, CH = 122, OX = 80, OY = 64;
 
@@ -82,6 +83,122 @@ function gridCells(s: { rng: number }, shape: ShapeId): { cells: Cell[]; w: numb
   return { cells, w: OX * 2 + COLS * CW, h: OY * 2 + ROWS * CH };
 }
 
+/**
+ * 손으로 그린 지도. 나라마다 조건이 다르다.
+ * 대문자 A~D는 수도, 소문자 a~d는 그 나라 도시, f 숲, h 구릉, p 평야, #은 아무 땅, .은 바다. 땅 주인은 가까운 도시가 정한다.
+ */
+const ART: Partial<Record<ShapeId, string[]>> = {
+  island: [
+    '.......#b#f.',
+    '.#a#..##p##b',
+    '##hf#.#p#h##',
+    '#A#h#..p#B##',
+    '.#fa...##h#b',
+    '..##..b#p##.',
+    '......###f..'],
+  horseshoe: [
+    '..##b####b#.',
+    '.#h#ffhf#h##',
+    '#b##p#a#p#b#',
+    '##hp#A##p#h#',
+    '#B##a##a#h##',
+    '.##p#..#p#b#',
+    '..##....##..'],
+  peninsula: [
+    '.##b##......',
+    '#b#p#f#.....',
+    '#B#p##hh#a..',
+    '##p##fhh##p#',
+    '#b##f#..#A##',
+    '.##b#...#p#a',
+    '..##.....#a.'],
+  plateau: [
+    '.#hh##p#b#..',
+    '#ahhhf#pp##.',
+    'hhAhahpp#pb#',
+    '#hhhhf#ppp##',
+    '.#ahh##bp#B#',
+    '..##f#pp#p##',
+    '...#b##p#b..'],
+  giant: [
+    '.##a#.#b##..',
+    '##A#h#p##p##',
+    '#a#hf#b#p#b#',
+    '.##h#p#B##p#',
+    '#c#hf#p##b##',
+    '##C#h##p#p#.',
+    '.##c#.##b#..'],
+  twoisles: [
+    '.a#...#b##..',
+    '#A#a.##p#b#.',
+    '.##..#B#p##.',
+    '....f#hh#f..',
+    '.##p#D#..##.',
+    '#d#p##.#c#C#',
+    '.##d#...##c.'],
+};
+const LETTERS = 'abcd';
+function artCells(s: { rng: number }, rows: string[]): { cells: Cell[]; w: number; h: number } {
+  const R = rows.length, C = rows[0].length, cells: Cell[] = [];
+  for (let r = -1; r <= R; r++) for (let c = -1; c <= C; c++) {
+    const ch = rows[r]?.[c] ?? '.', land = ch !== '.', j = land ? 30 : 22, x = rand(s), side = LETTERS.indexOf(ch.toLowerCase());
+    const terrain: Terrain = side >= 0 ? 'city' : ch === 'f' ? 'forest' : ch === 'h' ? 'hill' : ch === 'p' ? 'plain' : x < 0.5 ? 'plain' : x < 0.77 ? 'forest' : 'hill';
+    cells.push({ x: OX + (c + 0.5) * CW + range(s, -j, j), y: OY + (r + 0.5) * CH + range(s, -j, j), land, c, r, terrain, vp: side < 0 ? 0 : ch < 'a' ? 10 : 5, home: side });
+  }
+  return { cells, w: OX * 2 + C * CW, h: OY * 2 + R * CH };
+}
+/** 무작위 지도를 위와 같은 그림으로 그린다. */
+function wildArt(s: { rng: number }, n: number): string[] {
+  const C = 12, R = 7, key = (c: number, r: number) => r * C + c;
+  const noise = (step: number) => {
+    const g = Array.from({ length: 80 }, () => rand(s)), ox = rand(s), oy = rand(s);
+    return (c: number, r: number) => {
+      const x = c / step + ox, y = r / step + oy, i = Math.floor(x), k = Math.floor(y), u = x - i, v = y - k, at = (a: number, b: number) => g[(b * 9 + a) % 80];
+      return (at(i, k) * (1 - u) + at(i + 1, k) * u) * (1 - v) + (at(i, k + 1) * (1 - u) + at(i + 1, k + 1) * u) * v;
+    };
+  };
+  const big = noise(3), small = noise(1.5), rough = range(s, 0.5, 1.5);
+  const all = Array.from({ length: C * R }, (_, i) => ({ c: i % C, r: Math.floor(i / C) }));
+  const land = new Set(all.map((q) => ({ k: key(q.c, q.r), v: (big(q.c, q.r) + small(q.c, q.r) * 0.5) * rough - ((q.c - 5.5) / 6) ** 2 * 0.55 - ((q.r - 3) / 3.5) ** 2 * 0.45 }))
+    .sort((a, b) => b.v - a.v).slice(0, Math.round(range(s, 46, 60))).map((x) => x.k));
+  // 외딴 바위섬은 지운다.
+  const near = (k: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([a, b]) => { const c = (k % C) + a, r = Math.floor(k / C) + b; return c >= 0 && r >= 0 && c < C && r < R && land.has(key(c, r)) ? [key(c, r)] : []; });
+  for (const k of [...land]) { const isle = new Set([k]), q = [k]; while (q.length) for (const m of near(q.pop()!)) if (!isle.has(m)) { isle.add(m); q.push(m); } if (isle.size < 3) land.delete(k); }
+  const gap = (a: number, b: number) => Math.hypot((a % C) - (b % C), Math.floor(a / C) - Math.floor(b / C));
+  const pool = shuffled(s, [...land]), city: number[] = [], want = Math.max(8, n * 3) + Math.floor(rand(s) * 3);
+  for (const min of [2.2, 1.9, 1.4]) for (const k of pool) if (city.length < want && city.every((c) => gap(c, k) >= min)) city.push(k);
+  // 수도는 서로 멀찍이. 몇 번 뽑아 보고 가장 나은 것을 쓴다.
+  let cap: number[] = [], best = -1;
+  for (let t = 0; t < 5; t++) {
+    const c = shuffled(s, city).slice(0, n), d = Math.min(...c.flatMap((a, i) => c.slice(i + 1).map((b) => gap(a, b))));
+    if (d > best) { best = d; cap = c; }
+  }
+  const own = new Map(cap.map((k, i) => [k, i]));
+  for (let i = 0; own.size < city.length; i++) {
+    const me = i % n, mine = [...own].filter(([, o]) => o === me).map(([k]) => k);
+    own.set(city.filter((k) => !own.has(k)).sort((a, b) => Math.min(...mine.map((m) => gap(a, m))) - Math.min(...mine.map((m) => gap(b, m))))[0], me);
+  }
+  const ridge = noise(2), wood = noise(2), dry = range(s, 0.5, 0.72);
+  return Array.from({ length: R }, (_, r) => Array.from({ length: C }, (_, c) => {
+    const k = key(c, r), o = own.get(k);
+    if (!land.has(k)) return '.';
+    if (o !== undefined) return cap.includes(k) ? LETTERS[o].toUpperCase() : LETTERS[o];
+    return ridge(c, r) > dry ? 'h' : wood(c, r) > dry - 0.05 ? 'f' : 'p';
+  }).join(''));
+}
+/** 동떨어진 땅을 가장 가까운 해안끼리 뱃길로 잇는다. 갈 수 없는 땅이 남지 않게 한다. */
+function ferry(provs: Province[]) {
+  for (;;) {
+    const isle = new Set([0]), q = [0];
+    while (q.length) for (const v of provs[q.pop()!].adj) if (!isle.has(v)) { isle.add(v); q.push(v); }
+    if (isle.size === provs.length) return;
+    const pairs = provs.filter((p) => isle.has(p.id)).flatMap((a) => provs.filter((p) => !isle.has(p.id)).map((b) => ({ a, b, d: Math.hypot(a.x - b.x, a.y - b.y) }))).sort((x, y) => x.d - y.d);
+    const two = pairs.find((x) => x.a !== pairs[0].a && x.b !== pairs[0].b && x.d < pairs[0].d * 1.5);
+    for (const { a, b } of two ? [pairs[0], two] : [pairs[0]]) { a.adj.push(b.id); b.adj.push(a.id); a.sea.push(b.id); b.sea.push(a.id); }
+  }
+}
+const WILD: Partial<Record<ShapeId, number>> = { wild: 2, wild3: 3, wild4: 4 };
+
 /** 세 나라용. 한 조각을 만들어 120도씩 돌린다. */
 function triCells(s: { rng: number }, bay: boolean): { cells: Cell[]; w: number; h: number } {
   const R = 1060 / 2, cells: Cell[] = [];
@@ -101,10 +218,12 @@ function triCells(s: { rng: number }, bay: boolean): { cells: Cell[]; w: number;
   return { cells, w: R * 2, h: R * 2 };
 }
 
-export function makeMap(seed: number, shape: ShapeId = 'continent'): WorldMap {
+/** world를 주면 도시의 주인과 수도를 그대로 바꾼다. 지형과 이름은 그대로다. */
+export function makeMap(seed: number, shape: ShapeId = 'continent', world?: World | null): WorldMap {
   const s = { rng: seed };
   const names = shuffled(s, PROV_NAMES);
-  const { cells, w: W, h: H } = shape === 'tri' || shape === 'tribay' ? triCells(s, shape === 'tribay') : gridCells(s, shape);
+  const art = WILD[shape] ? wildArt(s, WILD[shape]!) : ART[shape];
+  const { cells, w: W, h: H } = art ? artCells(s, art) : shape === 'tri' || shape === 'tribay' ? triCells(s, shape === 'tribay') : gridCells(s, shape);
   const pts: Pt[] = [], cellProv: number[] = [], provs: Province[] = [];
   for (const q of cells) {
     pts.push([q.x, q.y]);
@@ -145,7 +264,7 @@ export function makeMap(seed: number, shape: ShapeId = 'continent'): WorldMap {
     borders.push(a >= 0 ? { a, b, line: e.line } : { a: b, b: -1, line: e.line });
     if (a >= 0 && b >= 0 && e.len > 16) { provs[a].adj.push(b); provs[b].adj.push(a); }
   }
-  const gap = SPEC[shape]?.strait ?? 0;
+  const gap = art ? 3 : SPEC[shape]?.strait ?? 0;
   if (gap) {
     // 바다를 사이에 둔 가까운 땅끼리는 해협으로 잇는다.
     for (const p of provs) for (const q of provs) {
@@ -154,5 +273,13 @@ export function makeMap(seed: number, shape: ShapeId = 'continent'): WorldMap {
       p.adj.push(q.id); q.adj.push(p.id); p.sea.push(q.id); q.sea.push(p.id);
     }
   }
-  return { seed, shape, w: W, h: H, provs, shapes, borders };
+  if (art) { ferry(provs); paintLand(provs, new Map(citiesOf(provs).map((p) => [p.id, p.home]))); }
+  const M: WorldMap = { seed, shape, w: W, h: H, provs, shapes, borders };
+  if (world) {
+    const w = M.world = fitWorld(world, provs), cs = citiesOf(provs);
+    cs.forEach((p, i) => { p.capital = w.cap.includes(i); p.vp = p.capital ? 10 : 5; });
+    paintLand(provs, new Map(cs.map((p, i) => [p.id, w.own[i]])));
+    M.split = isSplit(provs, teamsOf(w));
+  }
+  return M;
 }

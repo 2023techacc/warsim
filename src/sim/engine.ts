@@ -1,7 +1,7 @@
 import { runBots } from './bots';
 import { pick, rand, range } from './rng';
-import { modeOf } from './modes';
-import { airMax, capOf, divCount, prodRate, tplOf } from './rules';
+import { modeOf, modeWith } from './modes';
+import { airMax, armyOf, capOf, cleanRules, isArmor, prodRate, tplCap, tplOf } from './rules';
 import { CMD_NAMES, SPARE_NAMES, josa } from './text';
 import type { BotLevel, Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Rules, Seat, Side, SideState, State, WorldMap } from './types';
 
@@ -102,14 +102,14 @@ export function radio(S: State, d: Div, text: string, prov = d.loc) {
 
 // ───────── 시작 ─────────
 export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', level: BotLevel = 1, rules?: Rules | null): State {
-  const mode = modeOf(modeId), N = mode.nations.length;
+  const mode = modeWith(modeId, M.world), N = mode.nations.length;
   const box = { rng: seed ^ 0x5bd1e995 };
   const owner = M.provs.map((p) => p.home);
   if (modeId === 'civil') splitCountry(M, box, owner);
   const seats: Seat[] = [], divs: Div[] = [];
   const low = modeId === 'civil' ? 0.1 : 0.25;
   mode.nations.forEach((_, side) => {
-    const R = rules?.nations[side], divN = divCount(modeId, rules, side), spare = SPARE_NAMES.slice() as string[];
+    const R = rules?.nations[side], army = armyOf(modeId, rules, side, M.world), divN = army.reduce((a, u) => a + u.n, 0), spare = SPARE_NAMES.slice() as string[];
     const names = CMD_NAMES[side].slice() as string[];
     const sit = (level: Level, idx: number) => {
       seats.push({
@@ -121,11 +121,17 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
     sit('S', 0); sit('C', 0); sit('C', 1);
     const spots = deploy(M, owner, side, divN), half = Math.ceil(divN / 2);
     // 기갑은 두 군단의 두 번째 자리부터 번갈아 들어간다.
-    const slots = Array.from({ length: half }, (_, i) => [(i + 1) % half, half + ((i + 1) % Math.max(1, divN - half))]).flat().filter((i, k, a) => i < divN && a.indexOf(i) === k), tank = new Set(slots.slice(0, R?.armor ?? 2));
+    const slots = Array.from({ length: half }, (_, i) => [(i + 1) % half, half + ((i + 1) % Math.max(1, divN - half))]).flat().filter((i, k, a) => i < divN && a.indexOf(i) === k), types = Array<number>(divN).fill(-1);
+    const all = army.flatMap((u, k) => Array<number>(u.n).fill(k)), rest = all.filter((k) => !isArmor(army[k]));
+    all.filter((k) => isArmor(army[k])).forEach((k, i) => { types[slots[i]] = k; });
+    // 보병 편제가 여럿이면 두 군단에 번갈아 나눈다.
+    const spots2 = [...Array(divN).keys()].filter((i) => types[i] < 0), order = [...spots2.filter((i) => i < half), ...spots2.filter((i) => i >= half)];
+    const lead = spots2.filter((i) => i < half).length, zip = Array.from({ length: Math.max(lead, order.length - lead) }, (_, i) => [i < lead ? order[i] : -1, order[lead + i] ?? -1]).flat().filter((i) => i >= 0);
+    rest.forEach((k, i) => { types[zip[i]] = k; });
     for (let i = 0; i < divN; i++) {
-      const corps = (i < half ? 0 : 1) as CorpsNo, kind = tank.has(i) ? 'armor' : 'inf', full = capOf({ rules } as State, { side, kind });
+      const corps = (i < half ? 0 : 1) as CorpsNo, tpl = types[i], kind = isArmor(army[tpl]) ? 'armor' : 'inf', full = tplCap(army[tpl]);
       divs.push({
-        id: divs.length, side, corps, num: i + 1, kind, seat: sit('D', i), loc: spots[i],
+        id: divs.length, side, corps, num: i + 1, kind, tpl, seat: sit('D', i), loc: spots[i],
         men: Math.round(full[0] * 0.95), tanks: Math.round(full[1] * (kind === 'armor' ? 0.75 : 0.4)), guns: Math.round(full[2] * 0.68), org: 90, dig: mode.holdout === side ? 0.8 : 0.3,
         supplied: true, outH: 0, cutUntil: 0, moveTo: -1, prog: 0, path: [], order: null, excuse: '', pressedUntil: 0,
         alive: true, rebuildAt: 0, lastFight: -99, lastAttack: -99,
@@ -134,7 +140,7 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
   });
   const S: State = {
     v: 2, level, seed, rng: seed, hour: 0, mode: modeId, shape: M.shape, team: mode.team.slice(), names: mode.nations.map(({ name, short }) => ({ name, short })),
-    out: Array(N).fill(false), endHour: (rules?.days ?? mode.days) * 24, ...(rules ? { rules } : {}), owner, divs, seats,
+    out: Array(N).fill(false), endHour: (rules?.days ?? mode.days) * 24, ...(rules ? { rules } : {}), ...(M.world ? { world: M.world } : {}), owner, divs, seats,
     sides: mode.nations.map((_, i): SideState => ({ prod: [50, 25, 25], stock: [10, 2, 2].map((v) => v * [0, 1, 4][rules?.nations[i].stock ?? 1]) as SideState['stock'], prio: null, air: Math.min(1, rules?.nations[i].air ?? 1), airAt: 30, obj: [null, null], plan: [null, null] })),
     battles: [], log: [], logId: 0, players: [], winner: null, endReason: '',
   };
@@ -143,6 +149,7 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
     tri: '새벽 6시, 삼국의 평화 조약이 깨졌습니다. 이제 모두가 적입니다.',
     alliance: '새벽 6시, 두 동맹이 서로 선전포고했습니다.',
     civil: '새벽 6시, 군이 둘로 갈라졌습니다. 나라 곳곳에서 총성이 들립니다.',
+    custom: mode.team.every((t, i) => t === i) ? '새벽 6시, 나라들이 서로 선전포고했습니다. 이제 모두가 적입니다.' : '새벽 6시, 동맹들이 서로 선전포고했습니다.',
     invasion: '새벽 6시, 카르덴군이 국경을 넘었습니다. 벨로아는 14일을 버텨야 합니다.',
   };
   log(S, { kind: 'front', text: open[modeId] });
@@ -179,6 +186,13 @@ function deploy(M: WorldMap, owner: Side[], side: Side, n: number): number[] {
     if (cnt > at) ids.push((rear.slice().sort((a, b) => Math.hypot(a.x - line[0].x, a.y - line[0].y) - Math.hypot(b.x - line[0].x, b.y - line[0].y))[0] ?? cap).id);
     out.push(...ids);
   }
+  // 나라가 좁아 한곳에 너무 몰리면 가까운 우리 땅으로 나눈다.
+  const at = (p: number) => out.filter((x) => x === p).length;
+  out.forEach((p, i) => {
+    if (at(p) <= MAX_STACK) return;
+    const q = mine.filter((x) => at(x.id) < MAX_STACK).sort((a, b) => Math.hypot(a.x - M.provs[p].x, a.y - M.provs[p].y) - Math.hypot(b.x - M.provs[p].x, b.y - M.provs[p].y))[0];
+    if (q) out[i] = q.id;
+  });
   return out;
 }
 /** 전선을 따라 늘어선 순서. 봇이 군단 구역을 나눌 때도 쓴다. */
@@ -192,7 +206,12 @@ export const capitalOf = (M: WorldMap, side: Side) => M.provs.find((p) => p.capi
 export function upgrade(raw: unknown): State | null {
   const o = raw as { v?: number; player?: Player | null } & Record<string, unknown> | null;
   if (!o || typeof o !== 'object') return null;
-  if (o.v === 2) return Array.isArray(o.players) ? { level: 1, ...o } as unknown as State : null;
+  if (o.v === 2) {
+    if (!Array.isArray(o.players)) return null;
+    const S = { level: 1, ...o } as unknown as State;
+    if (S.rules) S.rules = cleanRules(S.rules, S.mode, S.world);
+    return S;
+  }
   if (o.v !== 1 || !o.player) return null;
   const { player, ...rest } = o;
   const mode = modeOf('classic');
@@ -339,7 +358,7 @@ export function step(S: State, M: WorldMap) {
 
 /** 수도(내전은 도시)와 이어져 보급이 닿는 지역 */
 export function supplyNet(S: State, M: WorldMap, team: number, owner = S.owner): Set<number> {
-  const city = modeOf(S.mode).cityBase, mine = (p: number) => S.team[owner[p]] === team;
+  const city = modeOf(S.mode).cityBase || M.split, mine = (p: number) => S.team[owner[p]] === team;
   const q = M.provs.filter((p) => mine(p.id) && (city ? p.vp > 0 : p.capital && S.team[p.home] === team)).map((p) => p.id);
   const ok = new Set(q);
   while (q.length) for (const n of M.provs[q.pop()!].adj) if (mine(n) && !ok.has(n)) { ok.add(n); q.push(n); }
@@ -601,7 +620,7 @@ function checkEnd(S: State, M: WorldMap) {
     if (S.out[side]) continue;
     const cap = capitalOf(M, side), by = S.owner[cap.id];
     if (hostile(S, by, side)) why = `${short(S, side)}의 수도 ${josa(cap.name, '이')} 함락됐습니다.`;
-    else if (two && S.mode !== 'invasion' && vpOf(S, M, side) <= 10) why = `${josa(short(S, side), '이')} 주요 도시를 모두 잃고 항복했습니다.`;
+    else if (two && S.mode !== 'invasion' && vpOf(S, M, side) <= 10 && M.provs.some((p) => p.home === side && p.vp && !p.capital)) why = `${josa(short(S, side), '이')} 주요 도시를 모두 잃고 항복했습니다.`;
     else continue;
     // 두 나라뿐이면 땅을 넘길 필요 없이 전쟁이 끝난다.
     if (two) return end(S.team[1 - side], why);
