@@ -29,5 +29,5 @@ export const SHAPES: Record<ShapeId, { name: string; desc: string }> = {
 export const LEVELS: { id: BotLevel; name: string; desc: string }[] = [
   { id: 0, name: '쉬움', desc: '상대 봇이 늦게 쏘고 덜 맞히며, 작전도 굼뜹니다.' },
   { id: 1, name: '보통', desc: '우리 편 봇과 상대 봇의 실력이 같습니다.' },
-  { id: 2, name: '어려움', desc: '상대 봇이 빠르고 정확하게 쏘고, 약한 곳을 놓치지 않습니다.' },
+  { id: 2, name: '어려움', desc: '상대 봇이 빠르고 정확하게 쏩니다. 전쟁에서는 포위, 양동, 상륙 같은 작전을 짭니다.' },
 ];

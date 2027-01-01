@@ -34,7 +34,12 @@ export interface Div {
   alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number;
 }
 export interface Objective { target: number; stance: 'attack' | 'defend' }
+/** 어려움 봇의 작전 */
+export type OpKind = 'break' | 'pincer' | 'feint' | 'landing' | 'capital' | 'counter';
+export interface Wing { divs: number[]; /** 차례로 차지할 지역 */ path: number[]; /** 미끼 */ bait?: boolean }
+export interface WarPlan { k: OpKind; aim: number; /** 양동의 거짓 목표 */ fake: number; /** 가둘 적이 있는 지역 */ bag: number[]; wings: Wing[]; /** 공격 개시 시각 */ go: number; until: number; on: boolean }
 export interface SideState {
+  op?: WarPlan | null; lastOp?: OpKind; /** 지금까지 쓴 작전 */ ops?: OpKind[];
   prod: [number, number, number]; stock: [number, number, number];
   prio: CorpsNo | null; air: number; airAt: number;
   obj: [Objective | null, Objective | null];

@@ -1,6 +1,7 @@
 import { AIR_MAX, PROMOTE_AT, RANKS, RANK_AT, battleOf, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
 import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
 import { LEVELS, modeOf } from '../sim/modes';
+import { OPS_NAME } from '../sim/ops';
 import { TERRAIN_NAME, esc, josa } from '../sim/text';
 import type { BotLevel, Cmd, CorpsNo, Div, Player, State } from '../sim/types';
 import { KINDS } from '../tac/types';
@@ -15,7 +16,7 @@ export interface WarScreen extends Screen { report(r: Report | null): void; moda
 
 export function warScreen(ses: Session, exit: (to?: string) => void, intro: boolean): WarScreen {
   cx.view?.destroy(); fresh();
-  let tab: 'cmd' | 'log' = 'cmd', report: Report | null = null, menu = false, help = intro, toastT = 0, lastSpeed = 1, seen = '';
+  let tab: 'cmd' | 'log' = 'cmd', report: Report | null = null, menu = false, help = intro, toastT = 0, lastSpeed = 1, seen = '', readIntel = -1;
   const multi = ses.multi, lesson = ses.lesson;
   app.innerHTML = `<main class="war">
     <header class="top"><div class="date"></div><div class="speed" role="group" aria-label="시간 속도"></div><div class="score"></div><button data-k="menu">메뉴</button></header>
@@ -164,7 +165,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     if (S.winner !== null) {
       const won = p && S.winner === S.team[p.side];
       return `<h2>${S.winner < 0 ? '휴전' : !p ? '전쟁 종료' : won ? '전쟁 승리' : '전쟁 패배'}</h2><p>${S.endReason}</p>${p ? `<p>${clock(S.hour).day}일 동안 싸웠습니다. 사살 ${p.kills}, 직접 싸운 전투 ${p.battles}회 중 ${p.wins}승.</p>
-        <h3>지휘관들의 본모습</h3><ul class="reveal">${divsOf(S, p.side).map((d) => `<li><b>${divLabel(d)}</b> ${who(S, d)}</li>`).join('')}</ul>` : ''}
+        <h3>지휘관들의 본모습</h3><ul class="reveal">${divsOf(S, p.side).map((d) => `<li><b>${divLabel(d)}</b> ${who(S, d)}</li>`).join('')}</ul>${plans(S, p.side)}` : ''}
         ${ses.role === 'guest' ? '<p class="note">방장이 새 판을 열면 대기실로 돌아갑니다.</p><button data-k="title">방 나가기</button>' : `<button class="go" data-k="title">${multi ? '대기실로' : '새 전쟁'}</button>`}`;
     }
     if (help && p) {
@@ -193,6 +194,14 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     return `${short(S, p.side)} ${lv === 'S' ? '총사령관' : lv === 'C' ? `${S.seats[p.seat].idx + 1}군단장` : `${divLabel(S.divs[p.div])}${lv === 'D' ? '장' : ' 병사'}`}`;
   };
   const isModal = () => !app.querySelector<HTMLElement>('.modal')?.hidden;
+  /** 상대가 쓴 작전을 끝난 뒤에 밝힌다. */
+  const plans = (S: State, side: number) => {
+    const n = new Map<string, number>();
+    S.sides.forEach((sd, i) => { if (S.team[i] !== S.team[side]) for (const k of sd.ops ?? []) n.set(OPS_NAME[k], (n.get(OPS_NAME[k]) ?? 0) + 1); });
+    return n.size ? `<h3>상대가 벌인 작전</h3><p>${[...n].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}회`).join(', ')}</p>` : '';
+  };
+  /** 하루 안에 들어온 정찰 보고 가운데 아직 안 닫은 것 */
+  const intel = (S: State, side: number) => { const l = S.log.filter((x) => x.from === '정찰대' && x.side === side).at(-1); return l && l.id > readIntel && S.hour - l.h < 24 && S.winner === null ? l : null; };
   let painted = 0;
   function refresh() {
     const S = ses.S;
@@ -213,7 +222,8 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     const mine = p ? S.team[p.side] : -1;
     app.querySelector('.top')!.classList.toggle('many', S.names.length > 2);
     put('.score', S.names.map((n, i) => i).sort((a, b) => Number(S.team[b] === mine) - Number(S.team[a] === mine) || a - b).map((i) => `<span class="n${i} ${S.team[i] === mine ? 'ally' : 'foe'}${S.out[i] ? ' out' : ''}">${S.names[i].short} <b>${vpOf(S, M, i)}</b></span>`).join(''));
-    put('.live', ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(', '))} 참전. ` : ''}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? '<br><button data-k="join">함께 싸우기</button>' : ''}` : '');
+    const scout = p && !ses.live ? intel(S, p.side) : null;
+    put('.live', scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(', '))} 참전. ` : ''}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? '<br><button data-k="join">함께 싸우기</button>' : ''}` : '');
     if (!typing()) put('.panel', tab === 'cmd' ? panel(S) : logs(S));
     app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
     put('.act', actBar(S));
@@ -251,6 +261,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       case 'start': help = false; if (S.hour === 0 && !multi) ses.setSpeed(1); break;
       case 'title': return exit(d.to);
       case 'next': lesson?.next(); break;
+      case 'read': readIntel = S.logId; break;
       case 'copy': void copyLink(ses.code).then(toast); break;
       case 'ok': report = null; break;
       case 'close': view.sel = -1; break;

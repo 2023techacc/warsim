@@ -334,13 +334,17 @@ export function step(S: State, M: WorldMap) {
   checkEnd(S, M);
 }
 
+/** 수도(내전은 도시)와 이어져 보급이 닿는 지역 */
+export function supplyNet(S: State, M: WorldMap, team: number, owner = S.owner): Set<number> {
+  const city = modeOf(S.mode).cityBase, mine = (p: number) => S.team[owner[p]] === team;
+  const q = M.provs.filter((p) => mine(p.id) && (city ? p.vp > 0 : p.capital && S.team[p.home] === team)).map((p) => p.id);
+  const ok = new Set(q);
+  while (q.length) for (const n of M.provs[q.pop()!].adj) if (mine(n) && !ok.has(n)) { ok.add(n); q.push(n); }
+  return ok;
+}
 function supply(S: State, M: WorldMap) {
-  const city = modeOf(S.mode).cityBase;
   for (const team of new Set(S.team)) {
-    const mine = (p: number) => S.team[S.owner[p]] === team;
-    const q = M.provs.filter((p) => mine(p.id) && (city ? p.vp > 0 : p.capital && S.team[p.home] === team)).map((p) => p.id);
-    const ok = new Set(q);
-    while (q.length) for (const n of M.provs[q.pop()!].adj) if (mine(n) && !ok.has(n)) { ok.add(n); q.push(n); }
+    const ok = supplyNet(S, M, team);
     for (const d of S.divs) {
       if (S.team[d.side] !== team || !d.alive) continue;
       // 막 점령한 선두 사단은 뒤쪽 이웃이 보급권이면 보급을 받는다.

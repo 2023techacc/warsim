@@ -1,4 +1,5 @@
 import { apply, atkPower, battleOf, botLevel, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, turnOrder, visibleSet } from './engine';
+import { runOps } from './ops';
 import { pick, rand, range } from './rng';
 import { josa } from './text';
 import type { CorpsNo, Div, Seat, Side, State, WorldMap } from './types';
@@ -13,10 +14,14 @@ export function runBots(S: State, M: WorldMap) {
   for (const side of turnOrder(S)) {
     if (S.out[side]) continue;
     const boss = S.seats[seatId(S, side, 'S', 0)];
+    const hard = botLevel(S, side) === 2;
+    if (!hard && S.sides[side].op) S.sides[side].op = null;
     if (!boss.human) {
       if (S.hour % 12 === 1) supreme(S, M, boss);
       if (S.hour % 4 === 2) airForce(S, M, side);
     }
+    // 어려움은 정예를 뽑아 작전을 벌이고, 나머지 군단이 평소처럼 전선을 민다. 유인 반격 때는 모두 작전을 따른다.
+    if (hard) { if (S.hour % 3 === 1) runOps(S, M, side); if (S.sides[side].op?.k === 'counter') continue; }
     for (const c of [0, 1] as CorpsNo[]) {
       const seat = S.seats[seatId(S, side, 'C', c)];
       if (!seat.human && S.hour % 6 === (2 + c * 2)) corps(S, M, seat, c);
@@ -30,7 +35,8 @@ export function runBots(S: State, M: WorldMap) {
 }
 
 const dist = (M: WorldMap, a: number, b: number) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
-const mine = (S: State, side: Side, c: CorpsNo) => S.divs.filter((d) => d.alive && d.side === side && d.corps === c);
+/** 이 군단이 부릴 수 있는 사단. 총사령부 작전에 뽑혀 간 사단은 뺀다. */
+const mine = (S: State, side: Side, c: CorpsNo) => S.divs.filter((d) => d.alive && d.side === side && d.corps === c && !S.sides[side].op?.wings.some((w) => w.divs.includes(d.id)));
 
 function supreme(S: State, M: WorldMap, me: Seat) {
   const side = me.side, sd = S.sides[side];

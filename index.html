@@ -241,6 +241,290 @@ var CMD_NAMES = [
 		"엘레나 비토"
 	]
 ];
+// src/sim/ops.ts
+/**
+* 어려움 난이도의 총사령부. 정예 사단을 뽑아 작전 하나를 세우고, 모은 뒤 한꺼번에 친다.
+* 그동안 나머지 군단은 평소처럼 전선을 민다. 명령은 다른 봇과 똑같이 apply()로 내리고, 적은 보이는 것만 안다.
+*/
+var OPS_NAME = {
+	break: "집중 돌파",
+	pincer: "포위",
+	feint: "양동",
+	landing: "상륙",
+	capital: "수도 직공",
+	counter: "유인 반격"
+};
+var dist$2 = (M, a, b) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
+var armyOf = (S, side) => S.divs.filter((d) => d.alive && d.side === side);
+var mean = (ds, f) => ds.reduce((a, d) => a + f(d), 0) / Math.max(1, ds.length);
+function runOps(S, M, side) {
+	const sd = S.sides[side], army = armyOf(S, side);
+	if (!army.length) return;
+	if (sd.op && finished(S, M, side, sd.op)) {
+		sd.lastOp = sd.op.k;
+		sd.op = null;
+	}
+	if (!sd.op) {
+		sd.op = choose(S, M, side, army);
+		if (sd.op) {
+			(sd.ops ??= []).push(sd.op.k);
+			rumor(S, M, side, sd.op);
+		}
+	}
+	command(S, M, side, army, sd.op ?? null);
+}
+function choose(S, M, side, army) {
+	const seen = visibleSet(S, M, side), sd = S.sides[side];
+	const def = (q) => seen.has(q) ? foeDefense(S, M, q, side) : 45;
+	const own = (q) => ours(S, q, side), near = (q) => M.provs[q].adj.filter(own);
+	const entry = M.provs.filter((p) => !own(p.id) && near(p.id).length).map((p) => p.id);
+	if (!entry.length) return null;
+	const fit = army.filter((d) => d.org > 45);
+	const spare = Math.max(2, Math.round(army.length * .4));
+	/** q를 칠 부대를 가까운 순서로 고른다. 기갑은 먼 데서도 부른다. */
+	const pickDivs = (q, n, used) => fit.filter((d) => !used.has(d.id)).sort((a, b) => dist$2(M, a.loc, q) - a.org * 1.2 - a.tanks * 2.5 - (dist$2(M, b.loc, q) - b.org * 1.2 - b.tanks * 2.5)).slice(0, n).map((d) => {
+		used.add(d.id);
+		return d.id;
+	});
+	const force = (ids, q) => ids.slice(0, 3).reduce((a, i) => a + atkPower({
+		...S.divs[i],
+		org: 90
+	}, M.provs[q], skillOf(S, seatOfDiv(S, S.divs[i]))), 0) * 1.18;
+	const wing = (path, n, used) => ({
+		divs: pickDivs(path[0], n, used),
+		path
+	});
+	const goals = M.provs.filter((p) => p.vp && !own(p.id));
+	/** q에서 시작해 가장 가까운 도시까지 이어지는 진격로 */
+	const drive = (q) => {
+		const g = goals.slice().sort((a, b) => dist$2(M, a.id, q) - a.vp * 12 - dist$2(M, b.id, q) + b.vp * 12)[0];
+		return !g || g.id === q ? [q] : [q, ...findPath(S, M, side, q, g.id).filter((x) => !own(x))].slice(0, 4);
+	};
+	const cand = [];
+	const put = (k, s, aim, wings, wait, last, fake = -1, bag = []) => {
+		if (k !== "counter" && wings.some((w) => !w.divs.length || !w.path.length)) return;
+		cand.push({
+			s: s * range(S, .8, 1.25) - (sd.ops ?? []).slice(-4).filter((x) => x === k).length * .25,
+			plan: {
+				k,
+				aim,
+				fake,
+				bag,
+				wings,
+				go: S.hour + Math.round(wait * .6),
+				until: S.hour + Math.round(wait * .6) + last,
+				on: false
+			}
+		});
+	};
+	/** 한 점을 여러 방향에서 칠수록 좋다. */
+	const worth = (q) => {
+		const ids = pickDivs(q, 3, /* @__PURE__ */ new Set()), path = drive(q);
+		return Math.min(2.2, force(ids, q) / (def(q) + 30)) + M.provs[q].vp * .12 + near(q).length * .12 - path.length * .22 - mean(ids.map((i) => S.divs[i]), (d) => dist$2(M, d.loc, q)) / 420;
+	};
+	const ranked = entry.map((q) => ({
+		q,
+		s: worth(q)
+	})).sort((a, b) => b.s - a.s);
+	{
+		const { q, s } = ranked[0], used = /* @__PURE__ */ new Set();
+		put("break", s, q, [wing(drive(q), Math.min(3, spare), used)], 18, 78);
+	}
+	{
+		const key = lateral(M, capitalOf(M, side)), { q, s } = ranked[0];
+		const fake = entry.filter((x) => Math.abs(key(M.provs[x]) - key(M.provs[q])) > 170 && enemiesAt(S, x, side).length).sort((a, b) => M.provs[b].vp * 20 - def(b) - M.provs[a].vp * 20 + def(a))[0];
+		if (fake !== void 0 && army.length >= 5) {
+			const used = /* @__PURE__ */ new Set(), main = wing(drive(q), Math.min(2, spare), used);
+			put("feint", s + .25, q, [main, {
+				...wing([fake], army.length > 7 ? 2 : 1, used),
+				bait: true
+			}], 26, 72, fake);
+		}
+	}
+	{
+		const best = pockets(S, M, side, entry, def, seen)[0];
+		if (best) {
+			const used = /* @__PURE__ */ new Set(), p = best.path, n = Math.min(5, spare);
+			const wings = p.length > 1 && entry.includes(p[p.length - 1]) ? [wing(p.slice(0, Math.ceil(p.length / 2)), Math.ceil(n / 2), used), wing(p.slice(Math.ceil(p.length / 2)).reverse(), Math.floor(n / 2), used)] : [wing(p, n, used)];
+			put("pincer", .3 + best.s, best.bag[0], wings, 20, 90, -1, best.bag);
+		}
+	}
+	{
+		const q = entry.filter((x) => near(x).some((n) => M.provs[x].sea.includes(n))).map((x) => ({
+			x,
+			s: 1.5 - def(x) / 60 + M.provs[x].vp * .12
+		})).sort((a, b) => b.s - a.s)[0];
+		if (q) put("landing", q.s, q.x, [wing(drive(q.x), Math.min(4, spare), /* @__PURE__ */ new Set())], 20, 78);
+	}
+	for (const c of goals.filter((p) => p.capital)) {
+		const way = entry.map((q) => [q, ...q === c.id ? [] : findPath(S, M, side, q, c.id)].filter((x) => !own(x))).filter((w) => w.length && w.length <= 3 && w[w.length - 1] === c.id).sort((a, b) => a.length * 60 + def(a[0]) - b.length * 60 - def(b[0]))[0];
+		if (way) put("capital", 2.5 - way.reduce((a, q) => a + def(q), 0) / 130 - way.length * .15, c.id, [wing(way, Math.min(6, spare), /* @__PURE__ */ new Set())], 14, 84);
+	}
+	{
+		const org = mean(army, (d) => d.org);
+		if (org < 50) put("counter", 2.6 - org / 50 + (fit.length < army.length * .6 ? .8 : 0), entry[0], [], 0, 30);
+	}
+	cand.sort((a, b) => b.s - a.s);
+	return (cand.find((c) => c.plan.k !== sd.lastOp && c.s > 0) ?? cand[0])?.plan ?? null;
+}
+/** 이 길목들을 차지하면 보급이 끊기는 적 사단을 찾는다. */
+function pockets(S, M, side, entry, def, seen) {
+	const foes = S.divs.filter((d) => d.alive && d.supplied && hostile(S, d.side, side) && seen.has(d.loc));
+	const teams = [...new Set(foes.map((d) => S.team[d.side]))], out = [], did = /* @__PURE__ */ new Set();
+	const test = (path) => {
+		const id = path.slice().sort((a, b) => a - b).join();
+		if (did.has(id)) return;
+		did.add(id);
+		const owner = S.owner.slice();
+		for (const q of path) owner[q] = side;
+		const net = new Map(teams.map((t) => [t, supplyNet(S, M, t, owner)]));
+		const cut = foes.filter((d) => {
+			const n = net.get(S.team[d.side]);
+			return !path.includes(d.loc) && !n.has(d.loc) && !M.provs[d.loc].adj.some((k) => n.has(k));
+		});
+		if (!cut.length) return;
+		const cost = path.reduce((a, q) => a + def(q), 0);
+		out.push({
+			path,
+			bag: [...new Set(cut.map((d) => d.loc))],
+			s: Math.min(3, cut.length) * .85 - cost / 110 - path.length * .22
+		});
+	};
+	const walk = (path) => {
+		test(path);
+		if (path.length >= 3) return;
+		for (const n of M.provs[path[path.length - 1]].adj) if (!ours(S, n, side) && !path.includes(n) && def(n) < 95) walk([...path, n]);
+	};
+	for (const q of entry) if (def(q) < 130) walk([q]);
+	return out.sort((a, b) => b.s - a.s);
+}
+var target = (S, side, w) => w.path.find((q) => !ours(S, q, side)) ?? -1;
+var alive = (S, w) => w.divs.map((i) => S.divs[i]).filter((d) => d.alive);
+function finished(S, M, side, op) {
+	if (S.hour >= op.until) return true;
+	if (op.k === "counter") return mean(armyOf(S, side), (d) => d.org) > 84;
+	const main = op.wings.filter((w) => !w.bait), ds = main.flatMap((w) => alive(S, w));
+	if (!ds.length || op.on && mean(ds, (d) => d.org) < 30) return true;
+	return main.every((w) => target(S, side, w) < 0) && !op.bag.some((q) => !ours(S, q, side));
+}
+function command(S, M, side, army, op) {
+	const boss = seatId(S, side, "S", 0);
+	const order = (d, kind, t) => {
+		free.delete(d);
+		apply(S, M, boss, {
+			t: "order",
+			div: d.id,
+			kind,
+			target: t
+		});
+	};
+	const free = new Set(army), own = (q) => ours(S, q, side);
+	if (op && op.k !== "counter") {
+		if (!op.on) {
+			const ready = op.wings.filter((w) => !w.bait).every((w) => {
+				const t = target(S, side, w);
+				return t < 0 || alive(S, w).every((d) => M.provs[t].adj.includes(d.loc) && d.org > 72);
+			});
+			if (S.hour >= op.go || ready && !op.wings.some((w) => w.bait)) {
+				op.on = true;
+				if (op.k === "feint") reveal(S, M, side, op);
+				for (const w of op.wings) if (!w.bait) for (const d of alive(S, w)) apply(S, M, boss, {
+					t: "press",
+					div: d.id
+				});
+			}
+		}
+		for (const w of op.wings) {
+			const ds = alive(S, w);
+			if (w.bait) {
+				if (S.hour >= op.go - 14 && !own(w.path[0])) {
+					for (const d of ds) if (d.org > 48) order(d, "attack", w.path[0]);
+				}
+				continue;
+			}
+			let t = target(S, side, w);
+			if (t < 0) {
+				t = op.bag.filter((q) => !own(q) && M.provs[q].adj.some(own)).sort((a, b) => foeDefense(S, M, a, side) - foeDefense(S, M, b, side))[0] ?? -1;
+				if (t < 0) continue;
+			}
+			if (op.on && S.sides[side].air >= 1 && foeDefense(S, M, t, side) > 40 && S.battles.some((b) => b.prov === t && !hostile(S, b.atkSide, side) && b.ratio < 1.3)) apply(S, M, boss, {
+				t: "air",
+				prov: t
+			});
+			if (op.on) {
+				for (const d of ds) if (d.org > 28) order(d, "attack", t);
+				continue;
+			}
+			const spots = M.provs[t].adj.filter((n) => own(n) && !M.provs[t].sea.includes(n)), base = spots.length && op.k !== "landing" ? spots : M.provs[t].adj.filter(own);
+			const room = new Map(base.map((q) => [q, 0]));
+			for (const d of ds.slice().sort((a, b) => Math.min(...base.map((q) => dist$2(M, a.loc, q))) - Math.min(...base.map((q) => dist$2(M, b.loc, q))))) {
+				const q = base.slice().sort((a, b) => dist$2(M, d.loc, a) + room.get(a) * 70 - dist$2(M, d.loc, b) - room.get(b) * 70)[0];
+				if (q === void 0) break;
+				room.set(q, room.get(q) + 1);
+				order(d, "hold", q);
+			}
+		}
+	}
+	if (op?.k !== "counter") return;
+	for (const d of [...free]) {
+		if (d.org < 60 || S.battles.some((b) => b.def.includes(d.id))) continue;
+		const t = M.provs[d.loc].adj.filter((q) => !own(q) && !M.provs[q].sea.includes(d.loc)).map((q) => ({
+			q,
+			r: atkPower(d, M.provs[q], skillOf(S, seatOfDiv(S, d))) / Math.max(25, foeDefense(S, M, q, side)) + M.provs[q].vp * .1
+		})).sort((a, b) => b.r - a.r)[0];
+		if (t && t.r > 1.45) order(d, "attack", t.q);
+	}
+	screen$1(S, M, side, free, (d, q) => order(d, "hold", q));
+}
+/** 남은 부대는 위협이 큰 전선부터 막는다. */
+function screen$1(S, M, side, free, hold) {
+	let F = frontProvs(S, M, side);
+	if (!F.length) F = M.provs.filter((p) => ours(S, p.id, side) && p.adj.some((q) => !ours(S, q, side)));
+	const cap = capitalOf(M, side);
+	const need = F.map((p) => ({
+		id: p.id,
+		w: p.adj.reduce((a, q) => a + foeDefense(S, M, q, side), 0) + p.vp * 14 + 10 + (p.id === cap.id ? 60 : 0)
+	}));
+	if (!need.length) return;
+	while (free.size) {
+		need.sort((a, b) => b.w - a.w);
+		const t = need[0], d = [...free].sort((a, b) => dist$2(M, a.loc, t.id) - dist$2(M, b.loc, t.id))[0];
+		free.delete(d);
+		hold(d, t.id);
+		t.w = t.w * .45 - 40;
+	}
+}
+var victims = (S, side) => S.names.map((_, i) => i).filter((i) => hostile(S, i, side) && !S.out[i] && S.players.some((p) => p.side === i));
+/** 정찰대가 낌새를 챈다. 양동이면 미끼 쪽이 보고된다. */
+function rumor(S, M, side, op) {
+	if (rand(S) > .75) return;
+	const nm = (q) => M.provs[q].name, prov = op.k === "feint" ? op.fake : op.aim, who = S.names[side].short;
+	const gather = `${who}군이 ${nm(prov)} 맞은편에 모이고 있습니다.`;
+	const text = {
+		break: gather,
+		feint: gather,
+		pincer: `${who}군이 ${nm(prov)} 양옆으로 움직입니다. 포위를 조심하십시오.`,
+		landing: `${nm(prov)} 건너편 해안에 배가 모이고 있습니다.`,
+		capital: `${who}군이 수도 ${nm(prov)} 쪽으로 방향을 틀었습니다.`,
+		counter: `${who}군이 공격을 멈추고 부대를 쉬게 하고 있습니다. 함부로 덤비면 반격당합니다.`
+	}[op.k];
+	for (const i of victims(S, side)) log$1(S, {
+		kind: "front",
+		side: i,
+		from: "정찰대",
+		prov,
+		text
+	});
+}
+function reveal(S, M, side, op) {
+	for (const i of victims(S, side)) log$1(S, {
+		kind: "front",
+		side: i,
+		from: "정찰대",
+		prov: op.aim,
+		text: `${M.provs[op.fake].name} 공격은 눈속임이었습니다. 진짜 공격은 ${josa(M.provs[op.aim].name, "으로")} 옵니다!`
+	});
+}
 // src/sim/bots.ts
 /** 봇은 apply()로만 명령하고, 사람이 앉은 자리는 건드리지 않는다. */
 function runBots(S, M) {
@@ -255,9 +539,15 @@ function runBots(S, M) {
 	for (const side of turnOrder(S)) {
 		if (S.out[side]) continue;
 		const boss = S.seats[seatId(S, side, "S", 0)];
+		const hard = botLevel(S, side) === 2;
+		if (!hard && S.sides[side].op) S.sides[side].op = null;
 		if (!boss.human) {
 			if (S.hour % 12 === 1) supreme(S, M, boss);
 			if (S.hour % 4 === 2) airForce(S, M, side);
+		}
+		if (hard) {
+			if (S.hour % 3 === 1) runOps(S, M, side);
+			if (S.sides[side].op?.k === "counter") continue;
 		}
 		for (const c of [0, 1]) {
 			const seat = S.seats[seatId(S, side, "C", c)];
@@ -274,7 +564,8 @@ function runBots(S, M) {
 	}
 }
 var dist$1 = (M, a, b) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
-var mine = (S, side, c) => S.divs.filter((d) => d.alive && d.side === side && d.corps === c);
+/** 이 군단이 부릴 수 있는 사단. 총사령부 작전에 뽑혀 간 사단은 뺀다. */
+var mine = (S, side, c) => S.divs.filter((d) => d.alive && d.side === side && d.corps === c && !S.sides[side].op?.wings.some((w) => w.divs.includes(d.id)));
 function supreme(S, M, me) {
 	const side = me.side, sd = S.sides[side];
 	const army = S.divs.filter((d) => d.alive && d.side === side);
@@ -701,7 +992,7 @@ var LEVELS = [
 	{
 		id: 2,
 		name: "어려움",
-		desc: "상대 봇이 빠르고 정확하게 쏘고, 약한 곳을 놓치지 않습니다."
+		desc: "상대 봇이 빠르고 정확하게 쏩니다. 전쟁에서는 포위, 양동, 상륙 같은 작전을 짭니다."
 	}
 ];
 var START_HOUR = 6;
@@ -1208,16 +1499,20 @@ function step(S, M) {
 	if (S.mode === "civil" && S.hour % 24 === 0) uprising(S, M);
 	checkEnd(S, M);
 }
+/** 수도(내전은 도시)와 이어져 보급이 닿는 지역 */
+function supplyNet(S, M, team, owner = S.owner) {
+	const city = modeOf(S.mode).cityBase, mine = (p) => S.team[owner[p]] === team;
+	const q = M.provs.filter((p) => mine(p.id) && (city ? p.vp > 0 : p.capital && S.team[p.home] === team)).map((p) => p.id);
+	const ok = new Set(q);
+	while (q.length) for (const n of M.provs[q.pop()].adj) if (mine(n) && !ok.has(n)) {
+		ok.add(n);
+		q.push(n);
+	}
+	return ok;
+}
 function supply(S, M) {
-	const city = modeOf(S.mode).cityBase;
 	for (const team of new Set(S.team)) {
-		const mine = (p) => S.team[S.owner[p]] === team;
-		const q = M.provs.filter((p) => mine(p.id) && (city ? p.vp > 0 : p.capital && S.team[p.home] === team)).map((p) => p.id);
-		const ok = new Set(q);
-		while (q.length) for (const n of M.provs[q.pop()].adj) if (mine(n) && !ok.has(n)) {
-			ok.add(n);
-			q.push(n);
-		}
+		const ok = supplyNet(S, M, team);
 		for (const d of S.divs) {
 			if (S.team[d.side] !== team || !d.alive) continue;
 			const s = S.hour >= d.cutUntil && (ok.has(d.loc) || M.provs[d.loc].adj.some((n) => ok.has(n) && !enemiesAt(S, n, d.side).length));
@@ -13146,7 +13441,7 @@ var opened = /* @__PURE__ */ new Set();
 function warScreen(ses, exit, intro) {
 	cx.view?.destroy();
 	fresh();
-	let tab = "cmd", report = null, menu = false, help = intro, toastT = 0, lastSpeed = 1, seen = "";
+	let tab = "cmd", report = null, menu = false, help = intro, toastT = 0, lastSpeed = 1, seen = "", readIntel = -1;
 	const multi = ses.multi, lesson = ses.lesson;
 	app.innerHTML = `<main class="war">
     <header class="top"><div class="date"></div><div class="speed" role="group" aria-label="시간 속도"></div><div class="score"></div><button data-k="menu">메뉴</button></header>
@@ -13335,7 +13630,7 @@ function warScreen(ses, exit, intro) {
 		if (S.winner !== null) {
 			const won = p && S.winner === S.team[p.side];
 			return `<h2>${S.winner < 0 ? "휴전" : !p ? "전쟁 종료" : won ? "전쟁 승리" : "전쟁 패배"}</h2><p>${S.endReason}</p>${p ? `<p>${clock(S.hour).day}일 동안 싸웠습니다. 사살 ${p.kills}, 직접 싸운 전투 ${p.battles}회 중 ${p.wins}승.</p>
-        <h3>지휘관들의 본모습</h3><ul class="reveal">${divsOf(S, p.side).map((d) => `<li><b>${divLabel(d)}</b> ${who(S, d)}</li>`).join("")}</ul>` : ""}
+        <h3>지휘관들의 본모습</h3><ul class="reveal">${divsOf(S, p.side).map((d) => `<li><b>${divLabel(d)}</b> ${who(S, d)}</li>`).join("")}</ul>${plans(S, p.side)}` : ""}
         ${ses.role === "guest" ? "<p class=\"note\">방장이 새 판을 열면 대기실로 돌아갑니다.</p><button data-k=\"title\">방 나가기</button>" : `<button class="go" data-k="title">${multi ? "대기실로" : "새 전쟁"}</button>`}`;
 		}
 		if (help && p) {
@@ -13364,6 +13659,19 @@ function warScreen(ses, exit, intro) {
 		return `${short(S, p.side)} ${lv === "S" ? "총사령관" : lv === "C" ? `${S.seats[p.seat].idx + 1}군단장` : `${divLabel(S.divs[p.div])}${lv === "D" ? "장" : " 병사"}`}`;
 	};
 	const isModal = () => !app.querySelector(".modal")?.hidden;
+	/** 상대가 쓴 작전을 끝난 뒤에 밝힌다. */
+	const plans = (S, side) => {
+		const n = /* @__PURE__ */ new Map();
+		S.sides.forEach((sd, i) => {
+			if (S.team[i] !== S.team[side]) for (const k of sd.ops ?? []) n.set(OPS_NAME[k], (n.get(OPS_NAME[k]) ?? 0) + 1);
+		});
+		return n.size ? `<h3>상대가 벌인 작전</h3><p>${[...n].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}회`).join(", ")}</p>` : "";
+	};
+	/** 하루 안에 들어온 정찰 보고 가운데 아직 안 닫은 것 */
+	const intel = (S, side) => {
+		const l = S.log.filter((x) => x.from === "정찰대" && x.side === side).at(-1);
+		return l && l.id > readIntel && S.hour - l.h < 24 && S.winner === null ? l : null;
+	};
 	let painted = 0;
 	function refresh() {
 		const S = ses.S;
@@ -13404,7 +13712,8 @@ function warScreen(ses, exit, intro) {
 		const mine = p ? S.team[p.side] : -1;
 		app.querySelector(".top").classList.toggle("many", S.names.length > 2);
 		put(".score", S.names.map((n, i) => i).sort((a, b) => Number(S.team[b] === mine) - Number(S.team[a] === mine) || a - b).map((i) => `<span class="n${i} ${S.team[i] === mine ? "ally" : "foe"}${S.out[i] ? " out" : ""}">${S.names[i].short} <b>${vpOf(S, M, i)}</b></span>`).join(""));
-		put(".live", ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(", "))} 참전. ` : ""}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? "<br><button data-k=\"join\">함께 싸우기</button>" : ""}` : "");
+		const scout = p && !ses.live ? intel(S, p.side) : null;
+		put(".live", scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(", "))} 참전. ` : ""}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? "<br><button data-k=\"join\">함께 싸우기</button>" : ""}` : "");
 		if (!typing()) put(".panel", tab === "cmd" ? panel(S) : logs(S));
 		app.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
 		put(".act", actBar(S));
@@ -13501,6 +13810,9 @@ function warScreen(ses, exit, intro) {
 			case "title": return exit(d.to);
 			case "next":
 				lesson?.next();
+				break;
+			case "read":
+				readIntel = S.logId;
 				break;
 			case "copy":
 				copyLink(ses.code).then(toast);
