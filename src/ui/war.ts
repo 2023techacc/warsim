@@ -1,7 +1,8 @@
-import { AIR_MAX, PROMOTE_AT, RANKS, RANK_AT, battleOf, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
+import { PROMOTE_AT, RANKS, RANK_AT, battleOf, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
 import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
 import { LEVELS, modeOf } from '../sim/modes';
 import { OPS_NAME } from '../sim/ops';
+import { airMax, capOf } from '../sim/rules';
 import { TERRAIN_NAME, esc, josa } from '../sim/text';
 import type { BotLevel, Cmd, CorpsNo, Div, Player, State } from '../sim/types';
 import { KINDS } from '../tac/types';
@@ -52,7 +53,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
   const divCard = (S: State, d: Div, extra = '') => {
     if (!d.alive) return `<article class="div off"><h3>${divLabel(d)}</h3><p>재편성 중. ${Math.ceil((d.rebuildAt - S.hour) / 24)}일 뒤 복귀합니다.</p></article>`;
     return `<article class="div${view.picked.has(d.id) ? ' on' : ''}"><h3>${divLabel(d)} <small>${M.provs[d.loc].name}, ${fightNote(S, d)}</small></h3>
-      <p class="who">${who(S, d)}</p>${bar('조직력', d.org, 'org')}${bar('병력', d.men, 'men')}
+      <p class="who">${who(S, d)}</p>${bar('조직력', d.org, 'org')}${bar('병력', (d.men / capOf(S, d)[0]) * 100, 'men')}
       <p class="kit">전차 ${Math.round(d.tanks)} · 포 ${Math.round(d.guns)} · 참호 ${Math.round(d.dig * 100)}%${d.supplied ? '' : ' · <strong class="bad">보급 끊김</strong>'}</p>
       <p class="ord">${d.order ? `명령: ${M.provs[d.order.target].name} ${d.order.kind === 'attack' ? '공격' : '방어'}` : '받은 명령 없음'}</p>${d.excuse ? `<q>${d.excuse}</q>` : ''}${extra}</article>`;
   };
@@ -116,7 +117,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
         ${mine.filter((d) => d.corps === seat.idx).map((d) => divCard(S, d, d.alive ? `<div class="row"><button data-pick="${d.id}" ${press(view.picked.has(d.id))}>${view.picked.has(d.id) ? '선택됨' : '선택'}</button>${d.excuse ? `<button data-press="${d.id}">재촉하기</button>` : ''}</div>` : '')).join('')}`;
     }
     const PRE: [string, [number, number, number]][] = [['보병', [70, 15, 15]], ['균형', [40, 32, 28]], ['전차', [25, 60, 15]], ['포병', [25, 15, 60]]];
-    return `<h2>총사령관 ${esc(p.name)}</h2><p class="sub">${S.names[p.side].name}. 공장 ${factories(S, M, p.side)}곳, 폭격기 ${sd.air}/${AIR_MAX}</p>
+    return `<h2>총사령관 ${esc(p.name)}</h2><p class="sub">${S.names[p.side].name}. 공장 ${factories(S, M, p.side)}곳${S.rules ? `, 생산력 ${S.rules.nations[p.side].prod}%` : ''}, 폭격기 ${sd.air}/${airMax(S, p.side)}</p>
       <h3 class="sec">생산</h3><div class="mix">${['보병', '전차', '포'].map((n, i) => `<span class="m${i}" style="flex:${sd.prod[i]}">${n} ${sd.prod[i]}%</span>`).join('')}</div>
       <div class="row seg">${PRE.map(([n, v]) => `<button data-prod="${v.join()}" ${press(v.every((x, i) => Math.abs(x - sd.prod[i]) < 2))}>${n}</button>`).join('')}</div>
       <p class="kit">재고: 보병 장비 ${Math.round(sd.stock[0])} · 전차 ${Math.round(sd.stock[1])} · 포 ${Math.round(sd.stock[2])}</p>

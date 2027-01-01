@@ -1,8 +1,9 @@
-import { AIR_MAX, addMerit, battleOf, botLevel, divLabel, enemiesAt, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
+import { addMerit, battleOf, botLevel, divLabel, enemiesAt, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
 import { rand } from './rng';
+import { airMax, capOf } from './rules';
 import { josa } from './text';
 import type { Battle, BotLevel, Div, Player, Side, State, Terrain, WorldMap } from './types';
-import { KINDS, type TacKind, type TacResult, type TacSetup, type TacSideSetup, type TSide } from '../tac/types';
+import { KINDS, TIME, type TacKind, type TacResult, type TacSetup, type TacSideSetup, type TSide } from '../tac/types';
 
 /** 이 사람이 지금 들어갈 수 있는 전투 */
 export function joinable(S: State, p: Player): Battle | null {
@@ -78,6 +79,25 @@ export function quickSetup(kind: TacKind, terrain: Terrain, attacker: TSide, see
   const side = (i: number): TacSideSetup => ({ label: i ? '카르덴 부대' : '벨로아 부대', nation: i, short: i ? '카르덴' : '벨로아', tickets: 46, skill: 0.65, tanks: 1, strikes: 1, ammo: 1, bot: bots[i] });
   return shape({ kind, seed, terrain, place: KINDS[kind].name, prov: -1, attacker, sides: [side(0), side(1)], trench: kind === 'control' ? 0 : 0.5, night: false, atk: [], def: [], op: 'quick' });
 }
+/** 바로 전투의 세부 설정 */
+export interface QuickSide { tickets: number; tanks: number; strikes: number; /** 0 신병, 1 보통, 2 정예 */ skill: number }
+export interface QuickRules { time: number; sides: [QuickSide, QuickSide] }
+/** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
+export const tankOk = (kind: TacKind, attacker: TSide, side: number) => kind !== 'raid' && kind !== 'ambush' && !(kind === 'landing' && side === attacker);
+export function baseQuick(kind: TacKind, attacker: TSide): QuickRules {
+  return { time: TIME[kind], sides: quickSetup(kind, 'plain', attacker, 1).sides.map((s) => ({ tickets: s.tickets, tanks: s.tanks, strikes: s.strikes, skill: 1 })) as QuickRules['sides'] };
+}
+export function cleanQuick(x: unknown, kind: TacKind, attacker: TSide): QuickRules {
+  const b = baseQuick(kind, attacker), o = (x ?? {}) as Partial<QuickRules>;
+  const num = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or);
+  return { time: num(o.time, 90, 600, b.time), sides: b.sides.map((d, i) => { const q = ((Array.isArray(o.sides) ? o.sides[i] : null) ?? {}) as Partial<QuickSide>; return { tickets: num(q.tickets, 0, 150, d.tickets), tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0, strikes: num(q.strikes, 0, 5, d.strikes), skill: num(q.skill, 0, 2, 1) }; }) as QuickRules['sides'] };
+}
+export function withQuick(t: TacSetup, q: QuickRules | null): TacSetup {
+  if (!q) return t;
+  t.time = q.time;
+  t.sides.forEach((s, i) => { const r = q.sides[i]; Object.assign(s, { tickets: r.tickets, tanks: r.tanks, strikes: r.strikes, skill: [0.4, 0.65, 0.9][r.skill] }); });
+  return t;
+}
 export const tacSideOf = (t: TacSetup, S: State, nation: Side): TSide | -1 =>
   S.team[t.sides[0].nation] === S.team[nation] ? 0 : S.team[t.sides[1].nation] === S.team[nation] ? 1 : -1;
 
@@ -113,7 +133,7 @@ export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): M
     for (const d of D) { d.cutUntil = S.hour + (t.op === 'escort' ? 24 : 36); d.men = Math.max(3, d.men - 4); }
     common.push(`${names(D)}의 보급이 ${t.op === 'escort' ? 24 : 36}시간 끊깁니다.`);
   } else if (t.op === 'escort') {
-    for (const d of D) { d.org = Math.min(100, d.org + 18); d.men = Math.min(100, d.men + 8); }
+    for (const d of D) { d.org = Math.min(100, d.org + 18); d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8)); }
     common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
   } else { hit(A, 8); common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`); }
 
@@ -127,7 +147,7 @@ export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): M
     const merit = h.kills * 2 + h.captures * 8 + (h.won ? (small ? 14 : 25) : 3) - (h.quit ? 10 : 0);
     addMerit(S, p, merit);
     const sign = `${merit >= 0 ? '+' : ''}${merit}`, lines = [...common, `공훈 ${sign}`];
-    if (h.won && small && rand(S) < 0.35 && S.sides[p.side].air < AIR_MAX) { S.sides[p.side].air++; lines.push('적 포대 위치를 알아내 폭격 기회를 얻었습니다.'); }
+    if (h.won && small && rand(S) < 0.35 && S.sides[p.side].air < airMax(S, p.side)) { S.sides[p.side].air++; lines.push('적 포대 위치를 알아내 폭격 기회를 얻었습니다.'); }
     const res = h.won ? '승리' : h.quit ? '이탈' : '패배';
     log(S, { kind: 'career', side: p.side, to: p.id, prov: t.prov, text: `${t.place} ${KINDS[t.kind].name} ${res}. 사살 ${h.kills}, 공훈 ${sign}.` });
     out.set(h.pid, { title: h.won ? '승리' : h.quit ? '전장 이탈' : '패배', lines });

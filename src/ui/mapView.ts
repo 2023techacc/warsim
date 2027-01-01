@@ -1,5 +1,6 @@
 import { battleOf, divLabel, enemiesAt, hostile, visibleSet } from '../sim/engine';
 import { rand, range } from '../sim/rng';
+import { capOf } from '../sim/rules';
 import type { Div, Side, State, WorldMap } from '../sim/types';
 import { TINT, UNIT, UNIT_L } from './colors';
 
@@ -227,7 +228,7 @@ export class MapView {
     g.rect(sx, sy, sw, sh); g.stroke();
     g.fillStyle = '#fff8e2'; g.font = `700 ${12 * ui}px ${FONT}`; g.textAlign = 'center'; g.fillText(String(d.num), x + w - 6.2 * ui, y + h / 2 + 0.5);
     const bar = (i: number, v: number, c: string) => { g.fillStyle = '#4b4a3a'; g.fillRect(x, y + h + (0.8 + i * 3.2) * ui, w, 2.6 * ui); g.fillStyle = c; g.fillRect(x, y + h + (0.8 + i * 3.2) * ui, (w * v) / 100, 2.6 * ui); };
-    bar(0, d.org, '#8fd05a'); bar(1, d.men, '#f0b43c');
+    bar(0, d.org, '#8fd05a'); bar(1, Math.min(100, (d.men / capOf(S, d)[0]) * 100), '#f0b43c');
     if (!d.supplied && (me < 0 || d.side === me)) { g.fillStyle = '#e0452c'; g.beginPath(); g.arc(x + w, y, 6 * ui, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText('!', x + w, y + 0.5); }
     this.hits.push({ id: d.id, x: x - 3, y: y - 3, w: w + 6, h: h + 12 * ui });
   }

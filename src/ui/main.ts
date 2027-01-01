@@ -6,11 +6,13 @@ import { cleanCode, steadyClock } from '../net/link';
 import { openBattle } from '../tac/game';
 import type { TacKind, TSide } from '../tac/types';
 import { Session, newCfg, type Pick, type Role, type Ui } from './session';
+import { divCount } from '../sim/rules';
+import { editQuick, editRules, settle } from './rulesEdit';
 import { setupScreen, type Tab } from './setup';
 import { app, cx, storage, type Screen } from './shell';
 import { copyLink, warScreen, type WarScreen } from './war';
 
-const KEY = 'warsim.save.v1', NAME = 'warsim.name', LEVEL = 'warsim.level', TRAINED = 'warsim.trained.', ME = 'warsim.id';
+const KEY = 'warsim.save.v1', NAME = 'warsim.name', LEVEL = 'warsim.level', RULES = 'warsim.rules.', TRAINED = 'warsim.trained.', ME = 'warsim.id';
 interface Hot { ready?(f: (d: unknown) => void): void; snapshot?(f: () => unknown): void; data?: unknown }
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
@@ -24,6 +26,7 @@ const myId = () => { try { let v = sessionStorage.getItem(ME); if (!v) { v = Mat
 const form = { cfg: newCfg(), pick: { side: 0, role: 'soldier', idx: 0 } as Pick, name: storage.get(NAME) ?? '', tab: 'war' as Tab, error: '', busy: '', code: '', invited: false, saved: null as State | null };
 let screen: Screen | null = null, war: (WarScreen & { key?(c: string): void }) | null = null, dirty = false, savedH = -1, introduced = false;
 { const v = storage.get(LEVEL); if (v === '0' || v === '2') form.cfg.level = Number(v) as BotLevel; }
+const parse = (s: string | null): unknown => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 const trained = (k: string) => storage.get(TRAINED + k) === '1';
 const name = () => form.name.trim() || '무명';
 
@@ -49,9 +52,9 @@ function set(k: string, v: string) {
     if (ses) { if (ses.boss) ses.setCfg(c); return; }
     Object.assign(form.cfg, c);
     const m = MODES.find((x) => x.id === form.cfg.mode)!;
-    if (!m.shapes.includes(form.cfg.shape)) form.cfg.shape = m.shapes[0];
+    settle(form.cfg, c);
     if (form.pick.side >= m.nations.length) form.pick.side = 0;
-    form.pick.idx = Math.min(form.pick.idx, m.nations[form.pick.side].divs - 1);
+    form.pick.idx = Math.min(form.pick.idx, divCount(form.cfg.mode, form.cfg.rules, form.pick.side) - 1);
   };
   const seat = (p: Pick) => { if (ses) ses.pick(p); else form.pick = p; };
   switch (k) {
@@ -64,6 +67,12 @@ function set(k: string, v: string) {
     case 'tac': put({ tac: v as TacKind, ...(v === 'ambush' && cfg.terrain === 'city' ? { terrain: 'forest' as Terrain } : {}) }); break;
     case 'terrain': put({ terrain: v as Terrain }); break;
     case 'level': put({ level: Number(v) as BotLevel }); storage.set(LEVEL, v); break;
+    case 'rule': {
+      const key = RULES + cfg.mode, r = editRules(cfg, v, v === 'on' ? parse(storage.get(key)) : null);
+      if (r) { put(r); if (r.rules) storage.set(key, JSON.stringify(r.rules)); }
+      break;
+    }
+    case 'qrule': put(editQuick(cfg, v)); break;
     case 'atk': if (!ses || ses.boss) put({ attacker: (v === '1' ? pick.side : 1 - pick.side) as TSide }); else ses.pick({ ...pick, side: v === '1' ? cfg.attacker : 1 - cfg.attacker }); break;
     case 'side': seat({ ...pick, side: Number(v), idx: 0 }); break;
     case 'role': seat({ ...pick, role: v as Role, idx: 0 }); break;

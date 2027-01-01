@@ -5,6 +5,7 @@ import { TERRAIN_NAME, esc } from '../sim/text';
 import type { State } from '../sim/types';
 import { KINDS } from '../tac/types';
 import { MapView } from './mapView';
+import { quickRulesForm, rulesForm, rulesNote } from './rules';
 import type { Cfg, Pick, Role } from './session';
 import { app, cx, fresh, press, put, typing, type Screen } from './shell';
 
@@ -24,11 +25,11 @@ export const PAGES = 'https://2023techacc.github.io/warsim/';
 class Preview {
   S!: State; key = ''; private a = 0; private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   sync(c: Cfg) {
-    const key = `${c.mode} ${c.shape} ${c.seed}`;
+    const key = `${c.mode} ${c.shape} ${c.seed} ${JSON.stringify(c.rules)}`;
     if (key === this.key) return;
     this.key = key;
     const M = makeMap(c.seed, c.shape);
-    this.S = newState(M, c.seed, c.mode);
+    this.S = newState(M, c.seed, c.mode, 1, c.rules);
     for (let i = 0; i < 24; i++) step(this.S, M);
     cx.view?.destroy();
     cx.view = new MapView(app.querySelector<HTMLCanvasElement>('canvas.bg')!, M, false);
@@ -36,7 +37,7 @@ class Preview {
   draw(dt: number) {
     const v = cx.view!;
     this.a += this.still ? 0 : dt;
-    if (this.a > 0.5) { this.a = 0; step(this.S, v.M); if (this.S.winner !== null) this.S = newState(v.M, (this.S.seed + 1) | 0, this.S.mode); }
+    if (this.a > 0.5) { this.a = 0; step(this.S, v.M); if (this.S.winner !== null) this.S = newState(v.M, (this.S.seed + 1) | 0, this.S.mode, 1, this.S.rules); }
     v.draw(this.S, -1, dt);
   }
 }
@@ -46,22 +47,24 @@ const fs = (legend: string, body: string, cls = '') => `<fieldset class="${cls}"
 function warForm(c: Cfg, k: Pick, S: State, locked: boolean): string {
   const m = modeOf(c.mode);
   const units = k.role === 'S' ? ['총사령부'] : k.role === 'C' ? ['1군단', '2군단'] : divsOf(S, k.side).map(divLabel);
-  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}, ${LEVELS[c.level].name}</b><p>${m.desc}</p></div>`
+  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}, ${LEVELS[c.level].name}</b><p>${m.desc}</p></div>${rulesNote(c, false)}`
     : `${fs('모드', `${chips('mode', MODES.map((x) => [x.id, x.name]), c.mode)}<p class="desc">${m.desc}</p>`)}
     ${fs('지도', `${chips('shape', m.shapes.map((x) => [x, SHAPES[x].name]), c.shape)}<p class="note">${SHAPES[c.shape].desc}</p>`)}`;
   return `${top}
     ${locked ? '' : level(c)}
     ${fs('나라', `<div class="chips fit">${m.nations.map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n.name}</button>`).join('')}</div>${m.id === 'alliance' ? `<p class="note">${m.nations[k.side].short} 편은 ${m.nations.find((_, i) => i !== k.side && m.team[i] === m.team[k.side])!.short}입니다.</p>` : ''}`, 'nat')}
     ${fs('자리', ROLES.map((r) => `<button type="button" data-set="role" data-v="${r.r}" ${press(r.r === k.role)}><b>${r.n}</b><span>${r.d}</span></button>`).join(''), 'roles')}
+    ${locked ? '' : rulesForm(c)}
     <label>부대<select data-set="idx"${units.length < 2 ? ' disabled' : ''}>${units.map((u, i) => `<option value="${i}"${i === k.idx ? ' selected' : ''}>${u}</option>`).join('')}</select></label>`;
 }
 function quickForm(c: Cfg, k: Pick, locked: boolean): string {
   const atk = c.attacker === k.side;
-  if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}, ${LEVELS[c.level].name}</b><p>${KINDS[c.tac].desc}</p></div>`;
+  if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}, ${LEVELS[c.level].name}</b><p>${KINDS[c.tac].desc}</p></div>${rulesNote(c, true)}`;
   return `${fs('전투 종류', `${chips('tac', Object.entries(KINDS).map(([v, x]) => [v, x.name]), c.tac)}<p class="desc">${KINDS[c.tac].desc}</p>`)}
     ${fs('지형', chips('terrain', Object.entries(TERRAIN_NAME).filter(([t]) => c.tac !== 'ambush' || t !== 'city'), c.terrain))}
     ${level(c)}
-    ${c.tac === 'control' ? '' : fs('역할', `<div class="chips fit"><button type="button" data-set="atk" data-v="1" ${press(atk)}>공격</button><button type="button" data-set="atk" data-v="0" ${press(!atk)}>방어</button></div>`)}`;
+    ${c.tac === 'control' ? '' : fs('역할', `<div class="chips fit"><button type="button" data-set="atk" data-v="1" ${press(atk)}>공격</button><button type="button" data-set="atk" data-v="0" ${press(!atk)}>방어</button></div>`)}
+    ${quickRulesForm(c)}`;
 }
 
 export interface SetupHost {

@@ -1,4 +1,5 @@
 import { apply, atkPower, capitalOf, enemiesAt, findPath, foeDefense, frontProvs, hostile, lateral, log, ours, seatId, skillOf, seatOfDiv, supplyNet, visibleSet } from './engine';
+import { nearest } from './bots';
 import { rand, range } from './rng';
 import { josa } from './text';
 import type { Div, OpKind, Side, State, WarPlan, Wing, WorldMap } from './types';
@@ -185,7 +186,7 @@ function screen(S: State, M: WorldMap, side: Side, free: Set<Div>, hold: (d: Div
   if (!need.length) return;
   while (free.size) {
     need.sort((a, b) => b.w - a.w);
-    const t = need[0], d = [...free].sort((a, b) => dist(M, a.loc, t.id) - dist(M, b.loc, t.id))[0];
+    const t = need[0], d = nearest(M, free, t.id);
     free.delete(d); hold(d, t.id);
     t.w = t.w * 0.45 - 40;
   }

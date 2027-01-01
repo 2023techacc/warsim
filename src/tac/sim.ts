@@ -1,7 +1,7 @@
 import { rand, range, type RngBox } from '../sim/rng';
 import { josa } from '../sim/text';
 import { makeField, makeGrid, route, type Grid } from './field';
-import { GUNS, IDLE, type Bullet, type Cls, type Corpse, type Ev, type Field, type Fx, type Human, type Incoming, type Input, type Nade, type Pos, type TacResult, type TacSetup, type Tank, type TSide, type Unit } from './types';
+import { TIME, GUNS, IDLE, type Bullet, type Cls, type Corpse, type Ev, type Field, type Fx, type Human, type Incoming, type Input, type Nade, type Pos, type TacResult, type TacSetup, type Tank, type TSide, type Unit } from './types';
 
 const SPEED = 92, UNIT_R = 9;
 const ang = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -49,7 +49,7 @@ export class Battle {
     this.tg = makeGrid(this.f, 32);
     this.tickets = [s.sides[0].tickets, s.sides[1].tickets];
     this.strikes = [s.sides[0].strikes, s.sides[1].strikes];
-    this.time = { raid: 150, ambush: 200, control: 240, siege: 230, landing: 220, assault: 200 }[K];
+    this.time = s.time ?? TIME[K];
     for (const side of [0, 1] as TSide[]) {
       const def = side !== s.attacker, small = K === 'raid' || (K === 'ambush' && !def);
       const per = small ? 5 : 6, squads = K === 'raid' || K === 'ambush' ? 2 : 3;
@@ -60,7 +60,7 @@ export class Battle {
       }
       for (let k = 0; k < s.sides[side].tanks; k++) {
         const sp = this.spawnPoint(side);
-        this.addTank(side, sp.x, this.f.road[0].y + (k ? 90 : 0), false);
+        this.addTank(side, sp.x, this.f.road[0].y + [0, 90, -90, 180][k], false);
       }
       if (K === 'ambush' && def) for (let k = 0; k < 5; k++) {
         const x = this.f.w * 0.05 + (4 - k) * 120;
@@ -690,7 +690,7 @@ export class Battle {
         for (const u of this.units) { u.repath = 0; u.spot = -1; u.flank = true; }
         for (const k of this.tanks) k.repath = 0;
         if (this.zone < this.f.zones.length) {
-          this.time = Math.min(280, this.time + (K === 'siege' ? 110 : 85));
+          this.time = Math.min(Math.max(280, this.s.time ?? 0), this.time + (K === 'siege' ? 110 : 85));
           const wall = K === 'siege' && !this.breached;
           this.tell(z.x, z.y, A, wall ? `${z.name} 점령! 수류탄과 로켓으로 성문을 부수십시오.` : `${z.name} 점령! 다음은 ${this.cur.name}입니다.`, `${josa(z.name, '을')} 잃었습니다. ${this.cur.name}에서 막으십시오.`);
         }

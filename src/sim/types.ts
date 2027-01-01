@@ -2,7 +2,7 @@ export type Pt = [number, number];
 /** 나라 번호 */
 export type Side = number;
 export type ModeId = 'classic' | 'tri' | 'alliance' | 'civil' | 'invasion';
-export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'tri' | 'quad';
+export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'steppe' | 'forest' | 'metro' | 'isthmus' | 'channel' | 'diagonal' | 'fjord' | 'pocket' | 'tri' | 'tribay' | 'quad' | 'quadsea';
 export type CorpsNo = 0 | 1;
 /** 0 쉬움, 1 보통, 2 어려움 */
 export type BotLevel = 0 | 1 | 2;
@@ -31,7 +31,7 @@ export interface Div {
   supplied: boolean; outH: number; cutUntil: number;
   moveTo: number; prog: number; path: number[];
   order: DivOrder | null; excuse: string; pressedUntil: number;
-  alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number;
+  alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number; /** 마지막으로 밀려난 시각 */ fled?: number;
 }
 export interface Objective { target: number; stance: 'attack' | 'defend' }
 /** 어려움 봇의 작전 */
@@ -58,9 +58,18 @@ export interface Player {
   kills: number; deaths: number; battles: number; wins: number;
   raidAt: number; battleAt: number; offer: Level | null; judgedAt: number;
 }
+/** 사단 하나의 대대 수 */
+export interface Tpl { inf: number; arm: number; art: number }
+/** 세부 설정: 나라마다 다르게 정할 수 있는 것 */
+export interface NationRules {
+  /** 보병사단 수 */ inf: number; /** 기갑사단 수 */ armor: number; /** 보병사단, 기갑사단 편제 */ tpl: [Tpl, Tpl];
+  /** 생산력 % */ prod: number; /** 시작 재고 0 없음, 1 보통, 2 넉넉 */ stock: number; /** 폭격기 한도 */ air: number; /** 지휘관 능력 0 서투름, 1 보통, 2 정예 */ staff: number;
+}
+export interface Rules { days: number; nations: NationRules[] }
 /** 통째로 JSON이라 그대로 저장하고 전송한다. */
 export interface State {
   v: 2; /** 사람이 없는 편 봇의 난이도 */ level: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
+  /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules;
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
   owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];

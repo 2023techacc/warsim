@@ -1,5 +1,6 @@
-import { apply, atkPower, battleOf, botLevel, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, turnOrder, visibleSet } from './engine';
+import { apply, atkPower, battleOf, botLevel, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, supplyNet, turnOrder, visibleSet } from './engine';
 import { runOps } from './ops';
+import { capOf } from './rules';
 import { pick, rand, range } from './rng';
 import { josa } from './text';
 import type { CorpsNo, Div, Seat, Side, State, WorldMap } from './types';
@@ -35,6 +36,11 @@ export function runBots(S: State, M: WorldMap) {
 }
 
 const dist = (M: WorldMap, a: number, b: number) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
+/** 그 자리를 맡을 부대. 이미 맡고 있던 부대를 먼저 쳐서 배치를 바꿀 때마다 자리를 맞바꾸지 않게 한다. */
+export function nearest(M: WorldMap, free: Set<Div>, t: number): Div {
+  const far = (d: Div) => dist(M, d.loc, t) - (d.order?.kind === 'hold' && d.order.target === t ? 190 : 0);
+  return [...free].sort((a, b) => far(a) - far(b))[0];
+}
 /** 이 군단이 부릴 수 있는 사단. 총사령부 작전에 뽑혀 간 사단은 뺀다. */
 const mine = (S: State, side: Side, c: CorpsNo) => S.divs.filter((d) => d.alive && d.side === side && d.corps === c && !S.sides[side].op?.wings.some((w) => w.divs.includes(d.id)));
 
@@ -66,7 +72,7 @@ function supreme(S: State, M: WorldMap, me: Seat) {
     const own = M.provs.filter((p) => p.vp && S.owner[p.id] === side).sort((a, b) => Math.hypot(a.x - i.cx, a.y - i.cy) - Math.hypot(b.x - i.cx, b.y - i.cy))[0];
     apply(S, M, me.id, { t: 'objective', corps: i.c, target: go || !own ? aim.id : own.id, stance: go || !own ? 'attack' : 'defend' });
   }
-  const men = army.reduce((a, d) => a + 100 - d.men, 0) / Math.max(1, army.length);
+  const men = army.reduce((a, d) => a + 100 - (d.men / capOf(S, d)[0]) * 100, 0) / Math.max(1, army.length);
   apply(S, M, me.id, { t: 'prod', prod: men > 25 ? [70, 15, 15] : men > 12 ? [50, 28, 22] : [30, 40, 30] });
   if (sd.prio !== null) sd.prio = null;
 }
@@ -124,7 +130,7 @@ function corps(S: State, M: WorldMap, me: Seat, c: CorpsNo) {
   while (free.size) {
     need.sort((a, b) => b.w - a.w);
     const t = need[0];
-    const d = [...free].sort((a, b) => dist(M, a.loc, t.id) - dist(M, b.loc, t.id))[0];
+    const d = nearest(M, free, t.id);
     free.delete(d);
     apply(S, M, me.id, { t: 'order', div: d.id, kind: 'hold', target: t.id });
     t.w = t.w * 0.45 - 40;
@@ -147,12 +153,6 @@ function division(S: State, M: WorldMap, d: Div, me: Seat) {
     }
     return;
   }
-  if (!d.supplied && d.outH > 5 && S.hour >= d.cutUntil && !b) {
-    const out = M.provs.filter((p) => ours(S, p.id, d.side) && p.id !== d.loc && !enemiesAt(S, p.id, d.side).length && p.adj.some((n) => ours(S, n, d.side)))
-      .sort((x, y) => dist(M, x.id, d.loc) - dist(M, y.id, d.loc))[0];
-    if (out) { if (d.moveTo < 0) { say(S, d, `포위를 뚫고 ${josa(out.name, '으로')} 나가겠습니다.`); go(out.id); } return; }
-  }
-
   /** 적이 있는 이웃 지역을 칠 만한지. 능력이 낮을수록 적을 잘못 본다. */
   const odds = (t: number) => {
     const p = M.provs[t];
@@ -161,6 +161,18 @@ function division(S: State, M: WorldMap, d: Div, me: Seat) {
     const a = atkPower(d, p, skill) + friends.slice(0, 2).reduce((x, f) => x + atkPower(f, p, 0.5) * 0.9, 0);
     return (a / Math.max(1, foeDefense(S, M, t, d.side))) * range(S, 0.8 + skill * 0.15, 1.25 - skill * 0.2);
   };
+  // 포위됐으면 보급이 닿는 땅까지 길을 뚫고, 못 뚫으면 그 자리에서 버틴다. 고립된 땅 안에서 자리만 옮기지 않는다.
+  const late = d.order && d.order.since > S.hour - d.outH && S.seats[seatId(S, d.side, 'C', d.corps)].human; // 갇힌 뒤에 사람이 내린 명령은 따른다.
+  if (!d.supplied && d.outH > 5 && S.hour >= d.cutUntil && !b && !late) {
+    const net = supplyNet(S, M, S.team[d.side]);
+    const ways = M.provs.filter((p) => net.has(p.id)).sort((x, y) => dist(M, x.id, d.loc) - dist(M, y.id, d.loc)).slice(0, 3)
+      .map((p) => findPath(S, M, d.side, d.loc, p.id)).filter((w) => w.length && friendsAt(S, w[w.length - 1], d.side).length < 3);
+    const way = ways.sort((x, y) => x.length - y.length)[0];
+    if (way && d.org > 45 && (!enemiesAt(S, way[0], d.side).length || odds(way[0]) > 0.75)) {
+      if (d.moveTo !== way[0]) { say(S, d, `포위를 뚫고 ${josa(M.provs[way[way.length - 1]].name, '으로')} 나가겠습니다.`); go(way[way.length - 1]); }
+    } else { stop(); say(S, d, '포위됐습니다. 구원이 올 때까지 이 자리를 지키겠습니다.'); }
+    return;
+  }
   const o = d.order;
 
   // 독단적인 사단장은 기회가 보이면 명령 없이도 친다.
@@ -180,6 +192,8 @@ function division(S: State, M: WorldMap, d: Div, me: Seat) {
     const path = findPath(S, M, d.side, d.loc, o.target);
     if (!path.length || (enemiesAt(S, path[0], d.side).length && odds(path[0]) < 1)) return;
     if (friendsAt(S, o.target, d.side).length >= 3) return;
+    // 밀려난 지 얼마 안 된 부대는 쉬고 나서 돌아간다. 바로 가면 또 밀려난다.
+    if (!pressed && d.org < 48 && M.provs[path[0]].adj.some((n) => enemiesAt(S, n, d.side).length)) { stop(); say(S, d, `정비가 끝나면 ${josa(M.provs[o.target].name, '으로')} 돌아가겠습니다.`); return; }
     go(o.target);
     return;
   }

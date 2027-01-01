@@ -64,7 +64,7 @@ test('모드와 지도에 따라 여러 전투 종류가 나온다', () => {
     const M = makeMap(seed, shape), S = newState(M, seed, mode);
     while (S.winner === null && S.hour < 480) { step(S, M); for (const b of S.battles) seen.add(kindOf(S, M, b)); }
   };
-  go('classic', 'continent', 3); go('classic', 'isles', 4); go('tri', 'tri', 5); go('civil', 'lake', 6);
+  go('classic', 'continent', 3); go('classic', 'channel', 4); go('tri', 'tri', 5); go('civil', 'lake', 6);
   expect([...seen].sort()).toEqual(['assault', 'control', 'landing', 'siege']);
 }, 30000);
 test('공훈을 채우면 사단장 승진을 제안받고 자리를 넘겨받는다', () => {

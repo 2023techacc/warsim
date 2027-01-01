@@ -3,6 +3,8 @@ import type { BotLevel, Terrain } from '../sim/types';
 /** 전투 안의 편. 0은 서쪽, 1은 동쪽에서 나온다. 나라 번호와는 다르다. */
 export type TSide = 0 | 1;
 export type TacKind = 'assault' | 'siege' | 'landing' | 'control' | 'ambush' | 'raid';
+/** 제한 시간(초) */
+export const TIME: Record<TacKind, number> = { raid: 150, ambush: 200, control: 240, siege: 230, landing: 220, assault: 200 };
 export const KINDS: Record<TacKind, { name: string; desc: string; atk: string; def: string }> = {
   assault: { name: '진지전', desc: '거점 세 곳을 차례로 뚫는 정면 공격', atk: '거점 세 곳을 앞에서부터 차례로 점령하십시오.', def: '시간이 다 될 때까지 거점을 지키십시오.' },
   siege: { name: '공성전', desc: '폭발물로 성벽을 부수고 안으로 돌입', atk: '바깥 진지를 빼앗고, 수류탄과 로켓으로 성문이나 성벽을 부순 뒤 사령부를 점령하십시오.', def: '성벽이 버티는 동안 시간을 끄십시오. 성문이 뚫리면 시가지에서 막아야 합니다.' },
@@ -13,7 +15,7 @@ export const KINDS: Record<TacKind, { name: string; desc: string; atk: string; d
 };
 
 export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; ammo: number; bot: BotLevel }
-export interface TacSetup {
+export interface TacSetup { /** 직접 정한 제한 시간(초) */ time?: number;
   kind: TacKind; seed: number; terrain: Terrain; place: string; prov: number;
   attacker: TSide; sides: [TacSideSetup, TacSideSetup]; trench: number; night: boolean;
   /** 전략 지도의 사단 번호. 바로 전투면 비어 있다. */ atk: number[]; def: number[]; op: 'battle' | 'raid' | 'ambush' | 'escort' | 'quick' | 'drill';

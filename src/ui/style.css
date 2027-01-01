@@ -39,6 +39,8 @@ legend { margin-bottom: 6px; }
 .nat button { font-weight: 700; }
 .nat .n0[aria-pressed=true] { background: #41719f; color: #fff; } .nat .n1[aria-pressed=true] { background: #b54a33; color: #fff; }
 .nat .n2[aria-pressed=true] { background: #2c7564; color: #fff; } .nat .n3[aria-pressed=true] { background: #7355a6; color: #fff; }
+.step { display: flex; align-items: center; gap: 6px; } .step > span { flex: 1; font-size: 15px; } .step > button { width: 38px; padding: 6px 0; text-align: center; } .step > b { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; } .step .chips button { padding: 6px 10px; }
+.tpl { display: grid; gap: 6px; background: var(--od2); border-radius: 6px; padding: 10px 12px; } .tpl h4 { font-size: 15px; margin: 0; }
 .desc { font-size: 15px; line-height: 1.45; min-height: 2.9em; }
 .tip:empty { display: none; } .tip button { width: 100%; background: var(--gold); color: var(--dark); font-weight: 700; } .tip button:hover:not(:disabled) { background: #ffe07a; }
 .start .ops button { width: 100%; margin-top: 8px; } .ops b small { color: var(--gold); }

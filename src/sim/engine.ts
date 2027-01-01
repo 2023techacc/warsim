@@ -1,11 +1,11 @@
 import { runBots } from './bots';
 import { pick, rand, range } from './rng';
 import { modeOf } from './modes';
-import { CMD_NAMES, josa } from './text';
-import type { BotLevel, Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Seat, Side, SideState, State, WorldMap } from './types';
+import { airMax, capOf, divCount, prodRate, tplOf } from './rules';
+import { CMD_NAMES, SPARE_NAMES, josa } from './text';
+import type { BotLevel, Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Rules, Seat, Side, SideState, State, WorldMap } from './types';
 
 export const MAX_STACK = 3;
-export const AIR_MAX = 2;
 const START_HOUR = 6;
 /** 저장 파일에 무한대를 쓸 수 없어서 쓰는 값 */
 const NEVER = 1e9;
@@ -62,7 +62,7 @@ export const frontProvs = (S: State, M: WorldMap, side: Side) =>
 /** 해협을 건너는 중인지 */
 const M_SEA = (p: Province, d: Div) => p.sea.includes(d.loc);
 const moveHours = (S: State, p: Province, d: Div) =>
-  ({ plain: 11, forest: 16, hill: 18, city: 13 })[p.terrain] * (d.kind === 'armor' ? 0.72 : 1) 
+  ({ plain: 11, forest: 16, hill: 18, city: 13 })[p.terrain] * (tplOf(S, d).arm >= 4 ? 0.72 : 1)
   * (M_SEA(p, d) ? 1.7 : 1) * (ours(S, p.id, d.side) ? 0.8 : p.capital ? 3.2 : p.vp ? 1.9 : 1.35); // 도시는 민병대가 버텨 점령이 더디다
 
 /** 출발지를 뺀 경로. 적이 지키는 지역은 비싸게 쳐서 되도록 돌아간다. */
@@ -101,29 +101,32 @@ export function radio(S: State, d: Div, text: string, prov = d.loc) {
 }
 
 // ───────── 시작 ─────────
-export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', level: BotLevel = 1): State {
+export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', level: BotLevel = 1, rules?: Rules | null): State {
   const mode = modeOf(modeId), N = mode.nations.length;
   const box = { rng: seed ^ 0x5bd1e995 };
   const owner = M.provs.map((p) => p.home);
   if (modeId === 'civil') splitCountry(M, box, owner);
   const seats: Seat[] = [], divs: Div[] = [];
   const low = modeId === 'civil' ? 0.1 : 0.25;
-  mode.nations.forEach((nat, side) => {
+  mode.nations.forEach((_, side) => {
+    const R = rules?.nations[side], divN = divCount(modeId, rules, side), spare = SPARE_NAMES.slice() as string[];
     const names = CMD_NAMES[side].slice() as string[];
     const sit = (level: Level, idx: number) => {
       seats.push({
-        id: seats.length, side, level, idx, name: names.splice(Math.floor(rand(box) * names.length), 1)[0] ?? '무명 장교', human: false,
-        aggr: range(box, 0.1, 0.95), loyal: range(box, low, 1), skill: range(box, 0.2, 0.95),
+        id: seats.length, side, level, idx, name: names.splice(Math.floor(rand(box) * names.length), 1)[0] ?? spare.shift() ?? '무명 장교', human: false,
+        aggr: range(box, 0.1, 0.95), loyal: range(box, low, 1), skill: Math.max(0.05, Math.min(1, range(box, 0.2, 0.95) + ((R?.staff ?? 1) - 1) * 0.25)),
       });
       return seats.length - 1;
     };
     sit('S', 0); sit('C', 0); sit('C', 1);
-    const spots = deploy(M, owner, side, nat.divs), half = Math.ceil(nat.divs / 2);
-    for (let i = 0; i < nat.divs; i++) {
-      const corps = (i < half ? 0 : 1) as CorpsNo, kind = i === 1 || i === half + 1 ? 'armor' : 'inf';
+    const spots = deploy(M, owner, side, divN), half = Math.ceil(divN / 2);
+    // 기갑은 두 군단의 두 번째 자리부터 번갈아 들어간다.
+    const slots = Array.from({ length: half }, (_, i) => [(i + 1) % half, half + ((i + 1) % Math.max(1, divN - half))]).flat().filter((i, k, a) => i < divN && a.indexOf(i) === k), tank = new Set(slots.slice(0, R?.armor ?? 2));
+    for (let i = 0; i < divN; i++) {
+      const corps = (i < half ? 0 : 1) as CorpsNo, kind = tank.has(i) ? 'armor' : 'inf', full = capOf({ rules } as State, { side, kind });
       divs.push({
         id: divs.length, side, corps, num: i + 1, kind, seat: sit('D', i), loc: spots[i],
-        men: 95, tanks: kind === 'armor' ? 34 : 4, guns: kind === 'armor' ? 10 : 16, org: 90, dig: mode.holdout === side ? 0.8 : 0.3,
+        men: Math.round(full[0] * 0.95), tanks: Math.round(full[1] * (kind === 'armor' ? 0.75 : 0.4)), guns: Math.round(full[2] * 0.68), org: 90, dig: mode.holdout === side ? 0.8 : 0.3,
         supplied: true, outH: 0, cutUntil: 0, moveTo: -1, prog: 0, path: [], order: null, excuse: '', pressedUntil: 0,
         alive: true, rebuildAt: 0, lastFight: -99, lastAttack: -99,
       });
@@ -131,8 +134,8 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
   });
   const S: State = {
     v: 2, level, seed, rng: seed, hour: 0, mode: modeId, shape: M.shape, team: mode.team.slice(), names: mode.nations.map(({ name, short }) => ({ name, short })),
-    out: Array(N).fill(false), endHour: mode.days * 24, owner, divs, seats,
-    sides: mode.nations.map((): SideState => ({ prod: [50, 25, 25], stock: [10, 2, 2], prio: null, air: 1, airAt: 30, obj: [null, null], plan: [null, null] })),
+    out: Array(N).fill(false), endHour: (rules?.days ?? mode.days) * 24, ...(rules ? { rules } : {}), owner, divs, seats,
+    sides: mode.nations.map((_, i): SideState => ({ prod: [50, 25, 25], stock: [10, 2, 2].map((v) => v * [0, 1, 4][rules?.nations[i].stock ?? 1]) as SideState['stock'], prio: null, air: Math.min(1, rules?.nations[i].air ?? 1), airAt: 30, obj: [null, null], plan: [null, null] })),
     battles: [], log: [], logId: 0, players: [], winner: null, endReason: '',
   };
   const open: Record<ModeId, string> = {
@@ -149,9 +152,9 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
 /** 내전: 점대칭을 지키면서 땅을 얼룩덜룩하게 나눈다. 수도 주변은 갈라지지 않는다. */
 function splitCountry(M: WorldMap, box: { rng: number }, owner: Side[]) {
   const a = range(box, 0, 6.28), b = range(box, 0, 6.28);
-  const cx = M.w / 2, cy = M.h / 2, caps = M.provs.filter((p) => p.capital);
+  const cx = M.w / 2, cy = M.h / 2, mc = Math.max(...M.provs.map((p) => p.c)) / 2, mr = Math.max(...M.provs.map((p) => p.r)) / 2, caps = M.provs.filter((p) => p.capital);
   for (const p of M.provs) {
-    const x = (p.c - 4.5) / 4.5, y = (p.r - 2.5) / 2.5;
+    const x = (p.c - mc) / mc, y = (p.r - mr) / mr;
     // 홀함수라서 반대편 지역은 반드시 반대 진영이 된다.
     const v = -x * 0.55 + Math.sin(x * 3.6 + y * 2.4 * Math.cos(a)) * 0.5 + Math.sin(y * 3.1 * Math.sin(b) - x * 2.2) * 0.45;
     owner[p.id] = v > 0 ? 0 : 1;
@@ -258,7 +261,7 @@ export function apply(S: State, M: WorldMap, seat: number, cmd: Cmd): Result {
       if (st.human) return no('사람이 맡은 자리입니다.');
       const used = new Set(S.seats.map((s) => s.name));
       const old = st.name;
-      st.name = pick(S, CMD_NAMES[me.side].filter((n) => !used.has(n)));
+      st.name = pick(S, free(CMD_NAMES[me.side], used));
       st.aggr = range(S, 0.1, 0.95); st.loyal = range(S, 0.45, 1); st.skill = range(S, 0.2, 0.9);
       d!.org = Math.max(5, d!.org - 15); d!.excuse = '';
       log(S, { kind: 'order', side: me.side, from: `총사령관 ${me.name}`, corps: d!.corps, div: d!.id, text: `${divLabel(d!)}장 ${josa(old, '을')} 해임하고 ${josa(st.name, '을')} 임명한다.` });
@@ -413,7 +416,9 @@ export function retreat(S: State, M: WorldMap, d: Div, b: Pick<Battle, 'prov' | 
     .sort((a, c) => a.s - c.s);
   const from = M.provs[d.loc];
   halt(d); d.dig = 0;
-  if (!opts.length) { destroy(S, M, d, b.atk); return; }
+  // 포위된 채 거듭 무너지면 더 물러설 곳이 없다.
+  if (!opts.length || (!d.supplied && d.outH > 0 && S.hour - (d.fled ?? -99) < 24)) { destroy(S, M, d, b.atk); return; }
+  d.fled = S.hour;
   d.loc = opts[0].n;
   d.org = Math.max(d.org, 8);
   radio(S, d, `${from.name}에서 물러납니다. ${josa(M.provs[d.loc].name, '으로')} 후퇴 중.`, from.id);
@@ -457,7 +462,7 @@ function recover(S: State, M: WorldMap) {
       if (S.hour < d.rebuildAt) continue;
       const cap = M.provs.filter((p) => p.vp && ours(S, p.id, d.side) && !enemiesAt(S, p.id, d.side).length).sort((a, b) => Number(b.home === d.side) * b.vp - Number(a.home === d.side) * a.vp)[0];
       if (!cap) continue;
-      Object.assign(d, { alive: true, loc: cap.id, men: 50, tanks: d.kind === 'armor' ? 10 : 2, guns: 6, org: 40, dig: 0, moveTo: -1, path: [], prog: 0, supplied: true, outH: 0, excuse: '' });
+      Object.assign(d, { alive: true, loc: cap.id, men: Math.min(50, capOf(S, d)[0]), tanks: Math.min(d.kind === 'armor' ? 10 : 2, capOf(S, d)[1]), guns: Math.min(6, capOf(S, d)[2]), org: 40, dig: 0, moveTo: -1, path: [], prog: 0, supplied: true, outH: 0, excuse: '' });
       radio(S, d, `${cap.name}에서 재편성을 마쳤습니다.`);
       continue;
     }
@@ -466,23 +471,22 @@ function recover(S: State, M: WorldMap) {
     else if (!busy) d.org = Math.min(100, d.org + (d.moveTo >= 0 ? 0.25 : 1.15));
     if (!busy && d.moveTo < 0) d.dig = Math.min(1, d.dig + 1 / 72);
   }
-  for (const s of S.sides) if (S.hour >= s.airAt) { s.airAt = S.hour + 30; s.air = Math.min(AIR_MAX, s.air + 1); }
+  for (const s of S.sides) if (S.hour >= s.airAt) { s.airAt = S.hour + 30; s.air = Math.min(airMax(S, S.sides.indexOf(s)), s.air + 1); }
 }
 
-const CAP = (d: Div): [number, number, number] => d.kind === 'armor' ? [100, 45, 14] : [100, 10, 24];
 const COST = [0.5, 1.4, 1.2];
 /** 6시간마다 생산하고, 보급이 닿는 사단부터 모자란 만큼 채운다. */
 function produce(S: State, M: WorldMap) {
   for (const side of S.sides.keys()) {
     if (S.out[side]) continue;
     const s = S.sides[side];
-    const pts = factories(S, M, side) / 4;
+    const pts = (factories(S, M, side) / 4) * prodRate(S, side);
     for (let i = 0; i < 3; i++) s.stock[i] = Math.min(60, s.stock[i] + (pts * s.prod[i]) / 100 / COST[i]);
     const list = S.divs.filter((d) => d.alive && d.side === side && d.supplied && !isFighting(S, d))
       .sort((a, b) => Number(b.corps === s.prio) - Number(a.corps === s.prio) || a.men - b.men);
     const keys = ['men', 'tanks', 'guns'] as const;
     for (const d of list) keys.forEach((k, i) => {
-      const give = Math.min(s.stock[i], Math.max(0, CAP(d)[i] - d[k]), i === 0 ? 4 : 2);
+      const give = Math.min(s.stock[i], Math.max(0, capOf(S, d)[i] - d[k]), i === 0 ? 4 : 2);
       d[k] += give; s.stock[i] -= give;
     });
   }
@@ -518,10 +522,15 @@ function credit(S: State, d: Div, n: number) {
 export function newPlayer(id: string, name: string, side: Side): Player {
   return { id, name, side, seat: -1, div: -1, merit: 0, trust: 60, rank: 0, kills: 0, deaths: 0, battles: 0, wins: 0, raidAt: 0, battleAt: 0, offer: null, judgedAt: 0 };
 }
+/** 아직 안 쓴 이름. 다 썼으면 예비 이름 */
+function free(names: readonly string[], used: Set<string>): string[] {
+  const a = names.filter((n) => !used.has(n)), b = SPARE_NAMES.filter((n) => !used.has(n));
+  return a.length ? a : b.length ? b : ['무명 장교'];
+}
 /** 사람이 떠난 자리는 봇이 이어받는다. */
 export function leaveSeat(S: State, p: Player) {
   const old = S.seats[p.seat];
-  if (old) { old.human = false; old.name = pick(S, CMD_NAMES[old.side].filter((n) => !S.seats.some((s) => s.name === n))) ?? '무명 장교'; }
+  if (old) { old.human = false; old.name = pick(S, free(CMD_NAMES[old.side], new Set(S.seats.map((s) => s.name)))); }
   p.seat = -1; p.div = -1;
 }
 /** 자리에 앉는다. 다른 사람이 있거나 없는 자리면 false. 병사는 몇 명이든 된다. */

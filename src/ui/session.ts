@@ -1,8 +1,10 @@
 import { apply, battleOf, leaveSeat, log, newPlayer, newState, playerLevel, playerOf, step, takeSeat, type Result } from '../sim/engine';
-import { applyResult, battleRank, battleSetup, joinable, opSetup, quickSetup, raidTargets, tacSideOf, type Op, type Report } from '../sim/bridge';
+import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
 import { makeMap } from '../sim/map';
-import { MODES, modeOf } from '../sim/modes';
-import type { BotLevel, Cmd, Level, ModeId, Player, ShapeId, State, Terrain, WorldMap } from '../sim/types';
+import { modeOf } from '../sim/modes';
+import { cleanRules, divCount } from '../sim/rules';
+import { settle } from './rulesEdit';
+import type { BotLevel, Cmd, Level, ModeId, Player, Rules, ShapeId, State, Terrain, WorldMap } from '../sim/types';
 import { Drill } from '../tac/drill';
 import { Battle } from '../tac/sim';
 import { Mirror, cleanInput, takeSnap, type Snap } from '../tac/snap';
@@ -12,7 +14,7 @@ import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 
 export type Role = 'soldier' | Level;
 export interface Pick { side: number; role: Role; idx: number }
-export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; level: BotLevel }
+export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; level: BotLevel; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null }
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
@@ -27,13 +29,13 @@ export interface Ui {
 const RATE = [0, 0.8, 2.5, 7];
 const text = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 const ok = (msg = ''): Result => ({ ok: true, msg }), no = (msg: string): Result => ({ ok: false, msg });
-export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1 });
+export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, rules: null, qrules: null });
 /** 남이 보낸 선택을 실제로 있는 값으로 다듬는다. */
 function cleanPick(x: unknown, cfg: Cfg): Pick {
   const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeOf(cfg.mode).nations.length;
   const int = (v: unknown, hi: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < hi ? v as number : 0);
   const side = int(o.side, N), role: Role = (['S', 'C', 'D', 'soldier'] as const).find((r) => r === o.role) ?? 'soldier';
-  return { side, role, idx: int(o.idx, role === 'S' ? 1 : role === 'C' ? 2 : cfg.kind === 'quick' ? 1 : modeOf(cfg.mode).nations[side].divs) };
+  return { side, role, idx: int(o.idx, role === 'S' ? 1 : role === 'C' ? 2 : cfg.kind === 'quick' ? 1 : divCount(cfg.mode, cfg.rules, side)) };
 }
 
 /**
@@ -65,7 +67,7 @@ export class Session {
     this.ui.war();
   }
   startWar(): boolean {
-    const M = makeMap(this.cfg.seed, this.cfg.shape), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level);
+    const M = makeMap(this.cfg.seed, this.cfg.shape), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level, this.cfg.rules);
     this.S = S; this.M = M; this.started = true; this.speed = 0; this.logSent = 0;
     for (const q of this.people) this.seatNew(q);
     this.ui.war(); this.castRoom(); this.castWar(true);
@@ -80,7 +82,7 @@ export class Session {
     const c = this.cfg;
     this.started = true;
     const lv = (i: number) => (this.people.some((q) => q.pick.side === i) ? 1 : c.level);
-    this.begin(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0, [lv(0), lv(1)]));
+    this.begin(withQuick(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0, [lv(0), lv(1)]), c.qrules));
     for (const q of this.people) this.enter(q.id);
     this.castRoom();
   }
@@ -177,8 +179,7 @@ export class Session {
   }
   setCfg(c: Partial<Cfg>) {
     Object.assign(this.cfg, c);
-    const m = MODES.find((x) => x.id === this.cfg.mode)!;
-    if (!m.shapes.includes(this.cfg.shape)) this.cfg.shape = m.shapes[0];
+    settle(this.cfg, c);
     const used = this.people; this.people = [];
     for (const q of used) { q.pick = this.freePick(q.id, cleanPick(q.pick, this.cfg)) ?? { side: q.pick.side, role: 'soldier', idx: 0 }; this.people.push(q); }
     this.castRoom(); this.ui.dirty();
@@ -203,13 +204,16 @@ export class Session {
       case 'full': this.up!.onClose = () => {}; this.ui.lost('방이 가득 찼습니다.'); break;
       case 'bye': this.up!.onClose = () => {}; this.ui.lost('방장이 방을 닫았습니다.'); break;
       case 'room': {
-        const was = this.started;
+        const was = this.started, c = m.cfg as Cfg;
+        if (c.rules) c.rules = cleanRules(c.rules, c.mode);
+        if (c.qrules) c.qrules = cleanQuick(c.qrules, c.tac, c.attacker);
         this.cfg = m.cfg as Cfg; this.people = m.people as Person[]; this.started = m.started === true; this.live = m.live as Live | null;
         if (!this.started && (was || this.b)) { this.S = null; this.M = null; if (!this.b) this.ui.lobby(); } else if (!was && !this.S && !this.b) this.ui.lobby(); else this.ui.dirty();
         break;
       }
       case 'war': {
         const s = m.s as State, first = !this.S;
+        if (s.rules) s.rules = cleanRules(s.rules, s.mode);
         if (!m.full && this.S) s.log = [...this.S.log, ...s.log.filter((l) => l.id > (this.S!.log.at(-1)?.id ?? 0))].slice(-160);
         if (!this.M || this.M.seed !== s.seed || this.M.shape !== s.shape) this.M = makeMap(s.seed, s.shape);
         this.S = s; this.speed = m.speed as number; this.live = m.live as Live | null; this.started = true;
