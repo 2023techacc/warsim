@@ -124,6 +124,7 @@ export interface Cam { x: number; y: number; z: number; shake: number }
 
 /** 지금 가야 할 곳. 쟁탈전에서는 가장 가까운 남의 거점이다. */
 function goal(b: Battle, h: Human, p: Unit): Pos {
+  if (b.mark) return b.mark;
   if (b.s.kind === 'control') {
     const d = (z: Pos) => Math.hypot(z.x - p.x, z.y - p.y), open = b.f.zones.filter((z) => z.owner !== h.side || z.prog > 0);
     return (open.length ? open : b.f.zones).slice().sort((x, y) => d(x) - d(y))[0];
@@ -249,6 +250,10 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   }
   for (const s of b.incoming) {
     g.strokeStyle = s.side === me ? '#ffd23e' : '#ff5a36'; g.lineWidth = 3; g.setLineDash([10, 8]); g.beginPath(); g.arc(s.x, s.y, 120, 0, 7); g.stroke(); g.setLineDash([]);
+  }
+  if (b.mark) {
+    const m = b.mark, r = m.r + Math.sin(b.t * 5) * 3;
+    g.strokeStyle = '#20231a'; g.lineWidth = 7; g.beginPath(); g.arc(m.x, m.y, r, 0, 7); g.stroke(); g.strokeStyle = '#ffd23e'; g.lineWidth = 4; g.stroke();
   }
   const od = h.order;
   if (od.k === 'go' && h.rank >= 4) { g.strokeStyle = '#ffd23e'; g.lineWidth = 2.5; g.beginPath(); g.arc(od.x, od.y, 12, 0, 7); g.moveTo(od.x, od.y - 18); g.lineTo(od.x, od.y + 18); g.moveTo(od.x - 18, od.y); g.lineTo(od.x + 18, od.y); g.stroke(); }

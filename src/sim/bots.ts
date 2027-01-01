@@ -1,10 +1,15 @@
-import { apply, atkPower, battleOf, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, strike, turnOrder, visibleSet } from './engine';
+import { apply, atkPower, battleOf, botLevel, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, turnOrder, visibleSet } from './engine';
 import { pick, rand, range } from './rng';
 import { josa } from './text';
 import type { CorpsNo, Div, Seat, Side, State, WorldMap } from './types';
 
 /** 봇은 apply()로만 명령하고, 사람이 앉은 자리는 건드리지 않는다. */
 export function runBots(S: State, M: WorldMap) {
+  if (S.lesson === 'hold') return;
+  if (S.lesson === 'mine') {
+    for (const d of divsOf(S, 0)) { const seat = seatOfDiv(S, d); if (d.alive && !seat.human) division(S, M, d, seat); }
+    return;
+  }
   for (const side of turnOrder(S)) {
     if (S.out[side]) continue;
     const boss = S.seats[seatId(S, side, 'S', 0)];
@@ -19,7 +24,8 @@ export function runBots(S: State, M: WorldMap) {
   }
   for (const d of turnOrder(S).flatMap((side) => divsOf(S, side))) {
     const seat = seatOfDiv(S, d);
-    if (d.alive && !seat.human && (S.hour + d.id) % 2 === 0) division(S, M, d, seat);
+    // 쉬움은 굼뜨게, 어려움은 매시간 판단한다.
+    if (d.alive && !seat.human && (S.hour + d.id) % [3, 2, 1][botLevel(S, d.side)] === 0) division(S, M, d, seat);
   }
 }
 
@@ -66,7 +72,7 @@ function airForce(S: State, M: WorldMap, side: Side) {
     ? { prov: x.prov, s: 1 - Math.abs(x.ratio - 0.95) }
     : { prov: S.divs[x.atk[0]].loc, s: x.ratio > 0.9 ? 0.9 + M.provs[x.prov].vp * 0.05 : 0 })
     .filter((x) => x.s > 0.5 && seen.has(x.prov)).sort((a, c) => c.s - a.s)[0];
-  if (b && rand(S) < 0.6) strike(S, M, side, b.prov);
+  if (b && rand(S) < [0.25, 0.6, 1][botLevel(S, side)]) strike(S, M, side, b.prov);
 }
 
 function corps(S: State, M: WorldMap, me: Seat, c: CorpsNo) {
@@ -101,7 +107,7 @@ function corps(S: State, M: WorldMap, me: Seat, c: CorpsNo) {
     }
     if (plan) {
       const t = plan.target;
-      const n = Math.max(1, Math.round(ds.length * (0.45 + me.aggr * 0.3)));
+      const n = Math.max(1, Math.round(ds.length * (0.45 + me.aggr * 0.3 + [-0.1, 0, 0.1][botLevel(S, side)])));
       ds.filter((d) => d.org > 40 || d.order?.target === t && d.org > 25)
         .sort((a, b) => dist(M, a.loc, t) - a.tanks * 2 - a.org - (dist(M, b.loc, t) - b.tanks * 2 - b.org))
         .slice(0, n).forEach((d) => { free.delete(d); apply(S, M, me.id, { t: 'order', div: d.id, kind: 'attack', target: t }); });
@@ -124,7 +130,7 @@ const say = (S: State, d: Div, excuse: string) => { if (d.excuse !== excuse) { d
 function division(S: State, M: WorldMap, d: Div, me: Seat) {
   const go = (to: number) => apply(S, M, me.id, { t: 'move', div: d.id, target: to });
   const stop = () => { if (d.moveTo >= 0) apply(S, M, me.id, { t: 'halt', div: d.id }); };
-  const pressed = d.pressedUntil > S.hour;
+  const pressed = d.pressedUntil > S.hour, lv = botLevel(S, d.side), skill = skillOf(S, me);
   const b = battleOf(S, d.id);
 
   // 공격 중: 성격에 따라 버티거나 물러선다.
@@ -146,8 +152,8 @@ function division(S: State, M: WorldMap, d: Div, me: Seat) {
     const p = M.provs[t];
     const friends = S.divs.filter((f) => f.alive && !hostile(S, f.side, d.side) && f.id !== d.id && p.adj.includes(f.loc)
       && (f.moveTo === t || (f.order?.kind === 'attack' && f.order.target === t && f.org > 45)));
-    const a = atkPower(d, p, me.skill) + friends.slice(0, 2).reduce((x, f) => x + atkPower(f, p, 0.5) * 0.9, 0);
-    return (a / Math.max(1, foeDefense(S, M, t, d.side))) * range(S, 0.8 + me.skill * 0.15, 1.25 - me.skill * 0.2);
+    const a = atkPower(d, p, skill) + friends.slice(0, 2).reduce((x, f) => x + atkPower(f, p, 0.5) * 0.9, 0);
+    return (a / Math.max(1, foeDefense(S, M, t, d.side))) * range(S, 0.8 + skill * 0.15, 1.25 - skill * 0.2);
   };
   const o = d.order;
 
@@ -180,7 +186,7 @@ function division(S: State, M: WorldMap, d: Div, me: Seat) {
   if (enemiesAt(S, nx, d.side).length || !ours(S, nx, d.side)) {
     const needOrg = (72 - me.aggr * 34) * (pressed ? 0.6 : 1);
     if (d.org < needOrg) { say(S, d, `부대가 지쳤습니다. 정비가 끝나면 ${josa(M.provs[nx].name, '으로')} 가겠습니다.`); stop(); return; }
-    const need = (0.95 - me.aggr * 0.45) * (1.15 - me.loyal * 0.25) * (pressed ? 0.6 : 1);
+    const need = (0.95 - me.aggr * 0.45 + [0.1, 0, 0][lv]) * (1.15 - me.loyal * 0.25) * (pressed ? 0.6 : 1);
     if (enemiesAt(S, nx, d.side).length && odds(nx) < need) {
       say(S, d, me.loyal < 0.5 ? `${M.provs[nx].name} 공격은 자살행위입니다. 못 갑니다.` : `${M.provs[nx].name}의 적이 강합니다. 지원이 오면 공격하겠습니다.`);
       stop(); return;

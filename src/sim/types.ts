@@ -4,6 +4,8 @@ export type Side = number;
 export type ModeId = 'classic' | 'tri' | 'alliance' | 'civil' | 'invasion';
 export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'tri' | 'quad';
 export type CorpsNo = 0 | 1;
+/** 0 쉬움, 1 보통, 2 어려움 */
+export type BotLevel = 0 | 1 | 2;
 export type Terrain = 'plain' | 'forest' | 'hill' | 'city';
 
 export interface Province {
@@ -53,7 +55,8 @@ export interface Player {
 }
 /** 통째로 JSON이라 그대로 저장하고 전송한다. */
 export interface State {
-  v: 2; seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
+  v: 2; /** 사람이 없는 편 봇의 난이도 */ level: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
+  seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
   owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];
   battles: Battle[]; log: LogItem[]; logId: number;

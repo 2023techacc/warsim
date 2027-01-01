@@ -2,15 +2,17 @@ import { apply, battleOf, leaveSeat, log, newPlayer, newState, playerLevel, play
 import { applyResult, battleRank, battleSetup, joinable, opSetup, quickSetup, raidTargets, tacSideOf, type Op, type Report } from '../sim/bridge';
 import { makeMap } from '../sim/map';
 import { MODES, modeOf } from '../sim/modes';
-import type { Cmd, Level, ModeId, Player, ShapeId, State, Terrain, WorldMap } from '../sim/types';
+import type { BotLevel, Cmd, Level, ModeId, Player, ShapeId, State, Terrain, WorldMap } from '../sim/types';
+import { Drill } from '../tac/drill';
 import { Battle } from '../tac/sim';
 import { Mirror, cleanInput, takeSnap, type Snap } from '../tac/snap';
 import { GUNS, IDLE, type Cls, type Field, type Input, type SquadOrder, type TacKind, type TacResult, type TacSetup, type TSide } from '../tac/types';
+import { WarLesson } from './lesson';
 import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 
 export type Role = 'soldier' | Level;
 export interface Pick { side: number; role: Role; idx: number }
-export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide }
+export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; level: BotLevel }
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
@@ -25,7 +27,7 @@ export interface Ui {
 const RATE = [0, 0.8, 2.5, 7];
 const text = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 const ok = (msg = ''): Result => ({ ok: true, msg }), no = (msg: string): Result => ({ ok: false, msg });
-export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0 });
+export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1 });
 /** 남이 보낸 선택을 실제로 있는 값으로 다듬는다. */
 function cleanPick(x: unknown, cfg: Cfg): Pick {
   const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeOf(cfg.mode).nations.length;
@@ -46,6 +48,7 @@ export class Session {
   private links = new Map<string, Link>(); private up: Link | null = null; private room: Room | null = null;
   private acc = 0; private sent = 0; private logSent = 0; private asked = new Map<string, number>(); private snapT = 0; private warT = 0; private pingT = 0;
   private gone = new Map<string, { p: Player; role: Role; idx: number }>(); private mirror: Mirror | null = null; private watch = new Set<string>(); private opened = false;
+  /** 훈련 중이면 진행을 맡는 쪽 */ drill: Drill | null = null; lesson: WarLesson | null = null;
   /** 여럿이 할 때 시작 전에 병과를 고를 시간 */ wait = 0;
   private inp: Input = { ...IDLE }; private inT = 0;
 
@@ -62,7 +65,7 @@ export class Session {
     this.ui.war();
   }
   startWar(): boolean {
-    const M = makeMap(this.cfg.seed, this.cfg.shape), S = newState(M, this.cfg.seed, this.cfg.mode);
+    const M = makeMap(this.cfg.seed, this.cfg.shape), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level);
     this.S = S; this.M = M; this.started = true; this.speed = 0; this.logSent = 0;
     for (const q of this.people) this.seatNew(q);
     this.ui.war(); this.castRoom(); this.castWar(true);
@@ -76,10 +79,20 @@ export class Session {
   startQuick() {
     const c = this.cfg;
     this.started = true;
-    this.begin(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0));
+    const lv = (i: number) => (this.people.some((q) => q.pick.side === i) ? 1 : c.level);
+    this.begin(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0, [lv(0), lv(1)]));
     for (const q of this.people) this.enter(q.id);
     this.castRoom();
   }
+  startDrill() {
+    this.started = true; this.drill = new Drill();
+    this.begin(this.drill.b.s, this.drill.b); this.enter(this.me);
+  }
+  startLesson() {
+    const l = this.lesson = new WarLesson(this.me, this.name);
+    this.S = l.S; this.M = l.M; this.started = true; this.speed = 0; this.ui.war();
+  }
+  setLevel(n: BotLevel) { if (this.S && this.boss) { this.S.level = n; this.cfg.level = n; this.poke(); this.ui.dirty(); } }
   backToLobby() { this.started = false; this.S = null; this.M = null; this.b = null; this.live = null; this.castRoom(); this.ui.lobby(); }
 
   async host(): Promise<void> {
@@ -302,8 +315,7 @@ export class Session {
   private poke() { this.warT = 0; this.sent = -1; }
 
   // ───────── 전투 ─────────
-  private begin(t: TacSetup) {
-    const b = new Battle(t);
+  private begin(t: TacSetup, b = new Battle(t)) {
     if (this.role === 'host') b.drain();
     this.b = b; this.setup = t; this.hunt = false; this.paused = !this.multi; this.wait = this.multi ? 6 : 0; this.snapT = 0;
     if (!this.multi) this.speed = 0;
@@ -364,7 +376,7 @@ export class Session {
     }
     if (this.b) {
       if (this.wait > 0) this.wait -= dt;
-      else if (!this.paused || this.multi) { const n = Math.max(1, Math.ceil(dt / 0.012)); for (let i = 0; i < n && !this.b.over; i++) this.b.update(dt / n); }
+      else if (!this.paused || this.multi) { const n = Math.max(1, Math.ceil(dt / 0.012)); for (let i = 0; i < n && !this.b.over; i++) { this.b.update(dt / n); this.drill?.update(dt / n); } }
       if (this.b.over) { this.closeBattle(); return; }
       if (this.watch.size && (this.snapT -= dt) <= 0) { this.snapT = 0.05; const s = { k: 'snap', s: takeSnap(this.b) }; for (const id of this.watch) this.links.get(id)?.send(s); }
       if (this.multi && !this.b.humans.some((h) => h.pid === this.me && !h.quit)) this.b.events.length = 0;

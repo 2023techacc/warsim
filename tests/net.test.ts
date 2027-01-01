@@ -69,8 +69,12 @@ test('같은 전장에서 싸우고, 손님 화면이 방장의 전투를 따라
   if (me().alive) expect(Math.abs(me().x - x0)).toBeGreaterThan(60);
   expect(bytes / 4).toBeLessThan(160000); // 초당 160KB 아래
   run([h, g], 0.2);
-  for (const u of h.b!.units) if (u.alive) { const o = g.b!.units[u.id]; expect(Math.hypot(o.x - u.x, o.y - u.y)).toBeLessThan(45); expect(o.hp).toBeCloseTo(u.hp, -1); }
-  expect(g.b!.left(0)).toBe(h.b!.left(0));
+  // 위치는 늘 가깝고, 체력과 병력은 다음 스냅샷(0.05초 간격)이 닿은 순간 같아진다.
+  const same = () => h.b!.left(0) === g.b!.left(0) && h.b!.units.every((u) => !u.alive || Math.abs(g.b!.units[u.id].hp - u.hp) < 1.01);
+  let met = same();
+  for (let i = 0; i < 4 && !met; i++) { run([h, g], 1 / 60); met = same(); }
+  expect(met).toBe(true);
+  for (const u of h.b!.units) if (u.alive) { const o = g.b!.units[u.id]; expect(Math.hypot(o.x - u.x, o.y - u.y)).toBeLessThan(45); }
   for (let i = 0; i < 400 && h.b; i++) run([h, g], 2);
   expect(h.b).toBe(null);
   expect(hu.battleOver).toHaveBeenCalledTimes(1);

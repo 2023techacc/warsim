@@ -10,7 +10,7 @@ const FONT = '"IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-s
 export class MapView {
   g: CanvasRenderingContext2D; base: HTMLCanvasElement; paths: Path2D[];
   x = 0; y = 0; z = 1; W = 1; H = 1; dpr = 1; t = 0;
-  /** 내 사단과, 직접 싸우는 중인 지역 */ mine = -1; live = -1;
+  /** 내 사단과, 직접 싸우는 중인 지역 */ mine = -1; live = -1; /** 훈련에서 가리키는 지역 */ mark = -1;
   sel = -1; picked = new Set<number>();
   private pos = new Map<number, { x: number; y: number }>();
   private hits: { id: number; x: number; y: number; w: number; h: number }[] = [];
@@ -148,6 +148,7 @@ export class MapView {
     g.strokeStyle = 'rgba(36,38,27,.8)'; g.lineWidth = 2.6; for (const b of M.borders) if (b.b >= 0 && S.owner[b.a] !== S.owner[b.b] && !hostile(S, S.owner[b.a], S.owner[b.b])) line(b.line);
     if (this.sel >= 0) { g.strokeStyle = INK; g.lineWidth = 6; g.stroke(this.paths[this.sel]); g.strokeStyle = GOLD; g.lineWidth = 3; g.stroke(this.paths[this.sel]); }
 
+    if (this.mark >= 0) { const p = this.paths[this.mark]; g.globalAlpha = 0.28 + Math.sin(this.t * 5) * 0.16; g.fillStyle = GOLD; g.fill(p); g.globalAlpha = 1; g.strokeStyle = INK; g.lineWidth = 8; g.stroke(p); g.strokeStyle = GOLD; g.lineWidth = 4.5; g.stroke(p); }
     // 지명과 도시
     g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const p of M.provs) {

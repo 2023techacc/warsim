@@ -36,6 +36,8 @@ export class Battle {
   humans: Human[] = []; net: Delta | null = null;
   tickets: [number, number]; losses: [number, number] = [0, 0]; strikes: [number, number];
   time: number; t = 0; zone = 0; over: TacResult | null = null;
+  /** 훈련장: 승패와 시간을 따지지 않고 안내할 곳과 부활 위치를 밖에서 정한다. */
+  drill = false; mark: { x: number; y: number; r: number } | null = null; spawnAt: Pos | null = null;
   breached = false; trucks: [number, number] = [0, 0]; // 파괴, 통과
   private bleed = 5;
 
@@ -67,7 +69,13 @@ export class Battle {
     }
     if (K === 'ambush') this.follow();
   }
-  private addTank(side: TSide, x: number, y: number, truck: boolean) {
+  /** 훈련장: 쉬고 있는 병사 하나를 원하는 자리에 세운다. */
+  post(side: TSide, squad: number, x: number, y: number, still: boolean): Unit {
+    const u = this.units.find((o) => o.side === side && o.squad === squad && !o.alive && o.hu < 0)!;
+    Object.assign(u, this.blank(side, squad, 'rifle'), { id: u.id, x, y, still });
+    return u;
+  }
+  addTank(side: TSide, x: number, y: number, truck: boolean) {
     const a = side ? Math.PI : 0;
     this.tanks.push({ id: this.tanks.length, side, truck, out: false, x, y, a, ta: a, hp: truck ? 1000 : 520, cd: 3, mg: 0, target: -1, think: 0, path: [], repath: 0, seen: [0, 0] });
   }
@@ -117,6 +125,7 @@ export class Battle {
   }
   /** 공격 쪽은 방금 뺏은 거점 뒤, 수비 쪽은 다음 거점 뒤에서 나온다. */
   private spawnPoint(side: TSide): Pos {
+    if (this.spawnAt) return this.spawnAt;
     const dir = this.s.attacker === 0 ? 1 : -1, z = this.f.zones, W = this.f.w, H = this.f.h;
     const edge = (d: number) => (d > 0 ? 50 : W - 50);
     if (this.s.kind === 'control') return { x: edge(side === 0 ? 1 : -1), y: H / 2 };
@@ -160,7 +169,7 @@ export class Battle {
   update(dt: number) {
     if (this.over || dt <= 0) return;
     this.t += dt;
-    this.time -= dt;
+    if (!this.drill) this.time -= dt;
     for (const h of this.humans) h.hit = Math.max(0, h.hit - dt);
     for (const u of this.units) {
       if (!u.alive) { this.reviveLater(u, dt); continue; }
@@ -393,7 +402,7 @@ export class Battle {
   private hurt(u: Unit, dmg: number, side: TSide, by: number) {
     if (!u.alive) return;
     const me = this.hum(u), h = by >= 0 && u.side !== side ? this.hum(this.units[by]) : null;
-    u.hp -= dmg * (me ? 0.62 : 1);
+    u.hp -= dmg * (me ? [0.42, 0.62, 0.78][this.s.sides[1 - u.side].bot] : 1);
     u.lastHurt = this.t; u.supp = Math.min(1, u.supp + 0.3);
     if (h) { h.hit = 0.18; this.ev({ k: 'hit', x: u.x, y: u.y, hu: this.units[by].hu }); }
     if (me) this.ev({ k: 'hurt', x: u.x, y: u.y, hu: u.hu });
@@ -433,7 +442,8 @@ export class Battle {
 
   // ───────── 봇 병사 ─────────
   private bot(u: Unit, dt: number) {
-    const skill = this.s.sides[u.side].skill, attacking = u.side === this.s.attacker;
+    if (u.still) { u.vx = u.vy = 0; return; }
+    const lv = this.s.sides[u.side].bot, skill = this.s.sides[u.side].skill, attacking = u.side === this.s.attacker;
     u.think -= dt; u.repath -= dt; u.hold -= dt; u.pause -= dt;
     if (u.think <= 0) { u.think = 0.2 + rand(this.rng) * 0.08; this.think(u, attacking, skill); }
 
@@ -448,11 +458,11 @@ export class Battle {
       if (u.tTank && u.react <= 0 && u.special > 0 && u.spCd <= 0 && d < lob) { this.special(u, tx.x, tx.y); u.spCd = 4; }
       else if ((!u.tTank || (tx as Tank).truck) && u.react <= 0 && u.pause <= 0 && Math.abs(ang(want - u.a)) < 0.25) {
         const foe = u.tTank ? null : tx as Unit;
-        const err = 3.3 - skill * 1.3 + (foe ? Math.hypot(foe.vx, foe.vy) / 260 + (foe.crouch ? 0.25 : 0) : -0.8);
+        const err = 3.3 - skill * 1.3 + [1, 0, -0.35][lv] + (foe ? Math.hypot(foe.vx, foe.vy) / 260 + (foe.crouch ? 0.25 : 0) : -0.8);
         const a = want + (rand(this.rng) + rand(this.rng) - 1) * 0.11 * err;
         if (this.shoot(u, a, err) && --u.burst <= 0) {
           u.burst = u.cls === 'rifle' ? 2 : u.cls === 'mg' ? 9 : 4;
-          u.pause = range(this.rng, 0.8, 2) * (1.5 - skill * 0.6);
+          u.pause = range(this.rng, 0.8, 2) * (1.5 - skill * 0.6) * [1.45, 1, 0.88][lv];
         }
       }
     } else if (Math.hypot(u.vx, u.vy) > 15) u.a += ang(Math.atan2(u.vy, u.vx) - u.a) * Math.min(1, dt * 7);
@@ -491,10 +501,10 @@ export class Battle {
       if (d < best && this.sees(u.x, u.y, k.x, k.y)) { best = d; tgt = k.id; tank = true; }
     }
     if (tgt !== u.target || tank !== u.tTank) {
-      if (tgt >= 0 && u.target < 0) { u.react = range(this.rng, 0.3, 0.75) * (1.5 - skill * 0.7); u.hold = attacking ? range(this.rng, 1, 2.4) : 4; }
+      if (tgt >= 0 && u.target < 0) { u.react = range(this.rng, 0.3, 0.75) * (1.5 - skill * 0.7) * [1.7, 1, 0.75][this.s.sides[u.side].bot]; u.hold = attacking ? range(this.rng, 1, 2.4) : 4; }
       u.target = tgt; u.tTank = tank;
     } else if (tgt >= 0 && u.hold < -range(this.rng, 1.2, 3)) u.hold = attacking ? range(this.rng, 0.9, 2.2) : 4;
-    if (tgt >= 0 && !tank && u.cls !== 'at' && u.special > 0 && u.spCd <= 0 && best > 95 && best < 250 && rand(this.rng) < 0.025 + this.cover(this.units[tgt]) * 0.05) {
+    if (tgt >= 0 && !tank && u.cls !== 'at' && u.special > 0 && u.spCd <= 0 && best > 95 && best < 250 && rand(this.rng) < [0.006, 0.025, 0.045][this.s.sides[u.side].bot] + this.cover(this.units[tgt]) * 0.05) {
       const e = this.units[tgt];
       this.special(u, e.x + range(this.rng, -26, 26), e.y + range(this.rng, -26, 26)); u.spCd = 9;
     }
@@ -603,6 +613,7 @@ export class Battle {
 
   // ───────── 전차 ─────────
   private tank(k: Tank, dt: number) {
+    if (k.still) return;
     k.cd -= dt; k.mg -= dt; k.think -= dt; k.repath -= dt;
     const control = this.s.kind === 'control', z = control ? this.f.zones[(k.id + (this.t / 50 | 0)) % 3] : this.cur, attacking = k.side === this.s.attacker, skill = this.s.sides[k.side].skill;
     if (k.think <= 0) {
@@ -714,10 +725,12 @@ export class Battle {
     const own = [0, 1].map((s) => this.f.zones.filter((z) => z.owner === s).length), d = own[0] - own[1];
     if (d) { const l = d > 0 ? 1 : 0; this.tickets[l] = Math.max(0, this.tickets[l] - Math.abs(d)); }
   }
+  win(side: TSide) { return this.result(side); }
   private result(winner: TSide, quit = false): TacResult {
     return { winner, quit, losses: this.losses, humans: this.humans.map(({ pid, side, kills, deaths, captures, quit: q }) => ({ pid, side, kills, deaths, captures, quit: q, won: side === winner && !q })) };
   }
   private finish() {
+    if (this.drill) return;
     const A = this.s.attacker, D = (1 - A) as TSide, K = this.s.kind;
     const gone = (s: TSide) => this.left(s) <= 0;
     let w: TSide | -1 = -1;

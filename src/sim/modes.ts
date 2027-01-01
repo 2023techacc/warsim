@@ -1,4 +1,4 @@
-import type { ModeId, ShapeId } from './types';
+import type { BotLevel, ModeId, ShapeId } from './types';
 
 export interface NationDef { name: string; short: string; divs: number }
 export interface Mode {
@@ -26,3 +26,8 @@ export const SHAPES: Record<ShapeId, { name: string; desc: string }> = {
   tri: { name: '원형 대륙', desc: '세 나라가 가운데서 만남' },
   quad: { name: '십자 대륙', desc: '네 나라가 가운데서 만남' },
 };
+export const LEVELS: { id: BotLevel; name: string; desc: string }[] = [
+  { id: 0, name: '쉬움', desc: '상대 봇이 늦게 쏘고 덜 맞히며, 작전도 굼뜹니다.' },
+  { id: 1, name: '보통', desc: '우리 편 봇과 상대 봇의 실력이 같습니다.' },
+  { id: 2, name: '어려움', desc: '상대 봇이 빠르고 정확하게 쏘고, 약한 곳을 놓치지 않습니다.' },
+];

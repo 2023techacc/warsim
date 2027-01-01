@@ -1,8 +1,8 @@
 import { AIR_MAX, PROMOTE_AT, RANKS, RANK_AT, battleOf, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
 import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
-import { modeOf } from '../sim/modes';
+import { LEVELS, modeOf } from '../sim/modes';
 import { TERRAIN_NAME, esc, josa } from '../sim/text';
-import type { Cmd, CorpsNo, Div, Player, State } from '../sim/types';
+import type { BotLevel, Cmd, CorpsNo, Div, Player, State } from '../sim/types';
 import { KINDS } from '../tac/types';
 import { MapView, fightNote } from './mapView';
 import { roleName } from './setup';
@@ -13,13 +13,13 @@ const bar = (label: string, v: number, c: string, note = '') => `<div class="bar
 const opened = new Set<number>();
 export interface WarScreen extends Screen { report(r: Report | null): void; modal(): boolean }
 
-export function warScreen(ses: Session, exit: () => void, intro: boolean): WarScreen {
+export function warScreen(ses: Session, exit: (to?: string) => void, intro: boolean): WarScreen {
   cx.view?.destroy(); fresh();
   let tab: 'cmd' | 'log' = 'cmd', report: Report | null = null, menu = false, help = intro, toastT = 0, lastSpeed = 1, seen = '';
-  const multi = ses.multi;
+  const multi = ses.multi, lesson = ses.lesson;
   app.innerHTML = `<main class="war">
     <header class="top"><div class="date"></div><div class="speed" role="group" aria-label="시간 속도"></div><div class="score"></div><button data-k="menu">메뉴</button></header>
-    <section class="map"><canvas aria-label="전선 지도"></canvas><div class="live"></div><div class="zoom"><button data-k="in" aria-label="확대">+</button><button data-k="out" aria-label="축소">−</button><button data-k="home">내 부대</button></div><p class="toast" role="status"></p><div class="act"></div></section>
+    <section class="map"><canvas aria-label="전선 지도"></canvas><div class="${ses.lesson ? 'coach' : 'live'}"></div><div class="zoom"><button data-k="in" aria-label="확대">+</button><button data-k="out" aria-label="축소">−</button><button data-k="home">내 부대</button></div><p class="toast" role="status"></p><div class="act"></div></section>
     <aside><nav><button data-tab="cmd">지휘</button><button data-tab="log">무전</button></nav><div class="panel"></div>${multi ? '<form class="talk"><input name="talk" maxlength="120" placeholder="할 말" aria-label="할 말" autocomplete="off"><button>보내기</button></form>' : ''}</aside>
     <div class="modal" hidden></div></main>`;
   const view = cx.view = new MapView(app.querySelector('canvas')!, ses.M!, true), M = ses.M!;
@@ -159,6 +159,8 @@ export function warScreen(ses: Session, exit: () => void, intro: boolean): WarSc
   const modal = (S: State): string => {
     const p = me() ?? ses.meP;
     if (report) return `<h2>${report.title}</h2><ul>${report.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul><button class="go" data-k="ok">확인</button>`;
+    if (lesson?.finished) return `<h2>지휘 훈련 완료</h2><p>이제 전쟁을 시작해 보십시오. 처음에는 난이도 쉬움에서 사단장이나 병사로 시작하는 편이 좋습니다.</p><div class="row"><button class="go" data-k="title" data-to="war">전쟁 하러 가기</button><button data-k="title">첫 화면으로</button></div>`;
+    if (lesson && menu) return `<h2>메뉴</h2><p>지휘 훈련 중입니다. 저장해 둔 전쟁은 그대로 있습니다.</p><div class="row"><button class="go" data-k="closemenu">계속하기</button><button data-k="title">훈련 그만두기</button></div>`;
     if (S.winner !== null) {
       const won = p && S.winner === S.team[p.side];
       return `<h2>${S.winner < 0 ? '휴전' : !p ? '전쟁 종료' : won ? '전쟁 승리' : '전쟁 패배'}</h2><p>${S.endReason}</p>${p ? `<p>${clock(S.hour).day}일 동안 싸웠습니다. 사살 ${p.kills}, 직접 싸운 전투 ${p.battles}회 중 ${p.wins}승.</p>
@@ -180,6 +182,7 @@ export function warScreen(ses: Session, exit: () => void, intro: boolean): WarSc
     }
     if (menu) return `<h2>메뉴</h2>${multi ? `<p>방 코드 <b>${ses.code}</b>. 중간에 들어온 친구도 봇의 자리를 맡을 수 있습니다.</p><ul class="people">${ses.people.map((q) => `<li><b>${esc(q.name)}</b><span>${seatName(S, q.id)}</span></li>`).join('')}</ul>` : '<p>진행 상황은 이 브라우저에 자동 저장됩니다.</p>'}
         ${p ? `<h3>자리 바꾸기</h3><p>비운 자리는 봇이 이어받습니다. 공훈은 처음부터 쌓습니다.</p><div class="joinrow">${seatList(S, [p.side])}<button data-k="sit">바꾸기</button></div>` : ''}
+        ${ses.boss ? `<h3>상대 봇 난이도</h3><div class="chips fit">${LEVELS.map((l) => `<button data-level="${l.id}" ${press(S.level === l.id)}>${l.name}</button>`).join('')}</div>` : ''}
         <div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">도움말</button>${multi ? '<button data-k="copy">초대 링크 복사</button>' : ''}<button data-k="title">${ses.role === 'guest' ? '방 나가기' : multi ? '전쟁 끝내기' : '전쟁 포기'}</button></div>`;
     return '';
   };
@@ -195,8 +198,14 @@ export function warScreen(ses: Session, exit: () => void, intro: boolean): WarSc
     const S = ses.S;
     if (!S || !app.querySelector('.war')) return;
     painted = performance.now();
+    lesson?.check(view);
     const p = me(), k = clock(S.hour), key = p ? `${p.side} ${p.seat}` : '';
-    if (key !== seen) { if (seen && p) { help = !report; menu = false; view.focus(homeProv(p)); } seen = key; view.picked.clear(); view.sel = -1; }
+    if (key !== seen) { if (seen && p) { help = !report && !lesson; menu = false; view.focus(homeProv(p)); } seen = key; view.picked.clear(); view.sel = -1; }
+    if (lesson) {
+      const q = lesson.step;
+      view.mark = lesson.mark;
+      put('.coach', q ? `<b>${lesson.i + 1}/${lesson.total} ${q.title}</b><span>${q.text()}</span>${q.done ? '' : '<button data-k="next">다음</button>'}` : '');
+    }
     view.mine = p?.div ?? -1; view.live = ses.live?.prov ?? -1;
     if (ses.speed) lastSpeed = ses.speed;
     put('.date', `<b>${k.day}일차</b> ${String(k.hour).padStart(2, '0')}시`);
@@ -221,7 +230,8 @@ export function warScreen(ses: Session, exit: () => void, intro: boolean): WarSc
     const b = (e.target as HTMLElement).closest('button');
     if (!b) return;
     const d = b.dataset, S = st(), p = me(), q = view.sel, cmd = (c: Cmd) => act(c);
-    if (d.speed) ses.setSpeed(Number(d.speed));
+    if (d.level) ses.setLevel(Number(d.level) as BotLevel);
+    else if (d.speed) ses.setSpeed(Number(d.speed));
     else if (d.tab) { tab = d.tab as typeof tab; app.querySelector('.panel')!.scrollTop = 0; }
     else if (d.go) { const n = Number(d.go); if (n >= 0) { view.sel = n; view.focus(n); } }
     else if (d.pick) { const i = Number(d.pick); if (view.picked.has(i)) view.picked.delete(i); else view.picked.add(i); }
@@ -239,7 +249,8 @@ export function warScreen(ses: Session, exit: () => void, intro: boolean): WarSc
       case 'closemenu': menu = false; break;
       case 'help': menu = false; help = true; break;
       case 'start': help = false; if (S.hour === 0 && !multi) ses.setSpeed(1); break;
-      case 'title': return exit();
+      case 'title': return exit(d.to);
+      case 'next': lesson?.next(); break;
       case 'copy': void copyLink(ses.code).then(toast); break;
       case 'ok': report = null; break;
       case 'close': view.sel = -1; break;

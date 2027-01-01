@@ -1,4 +1,4 @@
-import type { Terrain } from '../sim/types';
+import type { BotLevel, Terrain } from '../sim/types';
 
 /** 전투 안의 편. 0은 서쪽, 1은 동쪽에서 나온다. 나라 번호와는 다르다. */
 export type TSide = 0 | 1;
@@ -12,11 +12,11 @@ export const KINDS: Record<TacKind, { name: string; desc: string; atk: string; d
   raid: { name: '야간 습격', desc: '소수 정예로 어둠 속 탄약고를 노림', atk: '어둠을 틈타 적 탄약고를 점령하십시오.', def: '적 습격대로부터 탄약고를 지키십시오.' },
 };
 
-export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; ammo: number }
+export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; ammo: number; bot: BotLevel }
 export interface TacSetup {
   kind: TacKind; seed: number; terrain: Terrain; place: string; prov: number;
   attacker: TSide; sides: [TacSideSetup, TacSideSetup]; trench: number; night: boolean;
-  /** 전략 지도의 사단 번호. 바로 전투면 비어 있다. */ atk: number[]; def: number[]; op: 'battle' | 'raid' | 'ambush' | 'escort' | 'quick';
+  /** 전략 지도의 사단 번호. 바로 전투면 비어 있다. */ atk: number[]; def: number[]; op: 'battle' | 'raid' | 'ambush' | 'escort' | 'quick' | 'drill';
 }
 export interface HumanResult { pid: string; side: TSide; kills: number; deaths: number; captures: number; quit: boolean; won: boolean }
 export interface TacResult { winner: TSide; quit: boolean; losses: [number, number]; humans: HumanResult[] }
@@ -46,9 +46,9 @@ export interface Unit {
   hp: number; alive: boolean; respawn: number; mag: number; reload: number; cd: number; special: number; spCd: number;
   supp: number; crouch: boolean; heat: number; lastHurt: number; lastShot: number; /** 편마다 언제까지 보이는지 */ seen: [number, number]; step: number;
   target: number; tTank: boolean; react: number; burst: number; pause: number; hold: number; think: number;
-  path: Pos[]; repath: number; spot: number; flank: boolean;
+  path: Pos[]; repath: number; spot: number; flank: boolean; /** 훈련용 허수아비 */ still?: boolean;
 }
-export interface Tank { id: number; side: TSide; truck: boolean; out: boolean; x: number; y: number; a: number; ta: number; hp: number; cd: number; mg: number; target: number; think: number; path: Pos[]; repath: number; seen: [number, number] }
+export interface Tank { id: number; side: TSide; truck: boolean; out: boolean; x: number; y: number; a: number; ta: number; hp: number; cd: number; mg: number; target: number; think: number; path: Pos[]; repath: number; seen: [number, number]; still?: boolean }
 export interface Bullet { x: number; y: number; vx: number; vy: number; side: TSide; by: number; dmg: number; left: number; gone: number; skip: Set<number>; rocket: boolean }
 export interface Nade { x: number; y: number; sx: number; sy: number; tx: number; ty: number; t: number; dur: number; side: TSide; by: number }
 export type Fx =

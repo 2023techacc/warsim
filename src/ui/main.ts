@@ -1,7 +1,7 @@
 import './style.css';
 import { clock, upgrade } from '../sim/engine';
 import { MODES } from '../sim/modes';
-import type { ModeId, ShapeId, State, Terrain } from '../sim/types';
+import type { BotLevel, ModeId, ShapeId, State, Terrain } from '../sim/types';
 import { cleanCode, steadyClock } from '../net/link';
 import { openBattle } from '../tac/game';
 import type { TacKind, TSide } from '../tac/types';
@@ -10,19 +10,21 @@ import { setupScreen, type Tab } from './setup';
 import { app, cx, storage, type Screen } from './shell';
 import { copyLink, warScreen, type WarScreen } from './war';
 
-const KEY = 'warsim.save.v1', NAME = 'warsim.name', ME = 'warsim.id';
+const KEY = 'warsim.save.v1', NAME = 'warsim.name', LEVEL = 'warsim.level', TRAINED = 'warsim.trained.', ME = 'warsim.id';
 interface Hot { ready?(f: (d: unknown) => void): void; snapshot?(f: () => unknown): void; data?: unknown }
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
 // ───────── 저장 ─────────
 const load = (): State | null => { try { const s = upgrade(JSON.parse(storage.get(KEY) ?? 'null')); return s && s.winner === null && s.players.length ? s : null; } catch { return null; } };
-const save = () => { const s = cx.ses; if (s?.role === 'solo' && s.S && s.S.players.length && s.S.winner === null) storage.set(KEY, JSON.stringify(s.S)); };
+const save = () => { const s = cx.ses; if (s?.role === 'solo' && !s.lesson && s.S && s.S.players.length && s.S.winner === null) storage.set(KEY, JSON.stringify(s.S)); };
 /** 끊겼다 돌아온 사람을 알아보는 번호. 탭마다 다르다. */
 const myId = () => { try { let v = sessionStorage.getItem(ME); if (!v) { v = Math.random().toString(36).slice(2, 12); sessionStorage.setItem(ME, v); } return v; } catch { return Math.random().toString(36).slice(2, 12); } };
 
 // ───────── 화면 전환 ─────────
 const form = { cfg: newCfg(), pick: { side: 0, role: 'soldier', idx: 0 } as Pick, name: storage.get(NAME) ?? '', tab: 'war' as Tab, error: '', busy: '', code: '', invited: false, saved: null as State | null };
 let screen: Screen | null = null, war: (WarScreen & { key?(c: string): void }) | null = null, dirty = false, savedH = -1, introduced = false;
+{ const v = storage.get(LEVEL); if (v === '0' || v === '2') form.cfg.level = Number(v) as BotLevel; }
+const trained = (k: string) => storage.get(TRAINED + k) === '1';
 const name = () => form.name.trim() || '무명';
 
 function leave(error = '') {
@@ -37,7 +39,7 @@ function setup() {
   screen = setupScreen({
     cfg: () => (cx.ses?.multi ? cx.ses.cfg : form.cfg),
     pick: () => (cx.ses?.multi ? cx.ses.people.find((p) => p.id === cx.ses!.me)?.pick ?? form.pick : form.pick),
-    name: () => form.name, tab: () => form.tab, saved: () => form.saved, error: () => form.error, busy: () => form.busy, code: () => form.code, invited: () => form.invited,
+    name: () => form.name, tab: () => form.tab, saved: () => form.saved, error: () => form.error, busy: () => form.busy, code: () => form.code, invited: () => form.invited, trained, newbie: () => !form.saved && !trained('drill') && !trained('lesson') && !storage.get('warsim.played'),
     lobby: () => !!cx.ses?.multi, set, go,
   });
 }
@@ -61,6 +63,7 @@ function set(k: string, v: string) {
     case 'shape': put({ shape: v as ShapeId }); break;
     case 'tac': put({ tac: v as TacKind, ...(v === 'ambush' && cfg.terrain === 'city' ? { terrain: 'forest' as Terrain } : {}) }); break;
     case 'terrain': put({ terrain: v as Terrain }); break;
+    case 'level': put({ level: Number(v) as BotLevel }); storage.set(LEVEL, v); break;
     case 'atk': if (!ses || ses.boss) put({ attacker: (v === '1' ? pick.side : 1 - pick.side) as TSide }); else ses.pick({ ...pick, side: v === '1' ? cfg.attacker : 1 - cfg.attacker }); break;
     case 'side': seat({ ...pick, side: Number(v), idx: 0 }); break;
     case 'role': seat({ ...pick, role: v as Role, idx: 0 }); break;
@@ -74,7 +77,15 @@ function solo(kind: 'war' | 'quick') {
   const pick = kind === 'quick' ? { ...form.pick, side: Math.min(1, form.pick.side) } : form.pick;
   ses.people = [{ id: ses.me, name: name(), pick, host: true }];
   introduced = false;
+  storage.set('warsim.played', '1');
   if (kind === 'war') ses.startWar(); else ses.startQuick();
+}
+function train(kind: 'drill' | 'lesson') {
+  cx.ses?.destroy();
+  const ses = cx.ses = new Session('solo', myId(), name(), ui);
+  ses.people = [{ id: ses.me, name: name(), pick: { side: 0, role: 'soldier', idx: 0 }, host: true }];
+  introduced = true;
+  if (kind === 'drill') ses.startDrill(); else ses.startLesson();
 }
 async function connect(kind: 'host' | 'join', code = '') {
   if (form.busy) return;
@@ -101,13 +112,15 @@ function go(what: string, arg?: string) {
     if (s) { cx.ses = new Session('solo', myId(), s.players[0].name, ui); introduced = true; cx.ses.resume(s); }
     return;
   }
-  if (!ses) { if (form.tab === 'net') return; solo(form.tab); return; }
+  if (what === 'drill' || what === 'lesson') return train(what);
+  if (!ses) { if (form.tab === 'net' || form.tab === 'drill') return; solo(form.tab); return; }
   if (!ses.boss) return;
   introduced = false;
   if (ses.cfg.kind === 'war') ses.startWar(); else ses.startQuick();
 }
-function exitWar() {
+function exitWar(to?: string) {
   const ses = cx.ses!;
+  if (ses.lesson) { if (ses.lesson.finished) storage.set(TRAINED + 'lesson', '1'); if (to) { form.tab = to as Tab; if (!storage.get(LEVEL)) form.cfg.level = 0; } return leave(); }
   if (ses.role === 'host') { ses.backToLobby(); return; }
   if (ses.role === 'solo') storage.drop(KEY);
   leave();
@@ -115,18 +128,19 @@ function exitWar() {
 
 const ui: Ui = {
   lobby() { if (!cx.game) setup(); },
-  war() { if (cx.game || !cx.ses?.S) return; war = warScreen(cx.ses, exitWar, !introduced); introduced = true; screen = war; },
+  war() { if (cx.game || !cx.ses?.S) return; if (cx.ses.lesson) introduced = true; war = warScreen(cx.ses, exitWar, !introduced); introduced = true; screen = war; },
   toast(m) { if (cx.game) cx.game.say(m); else screen?.toast(m); },
   dirty() { dirty = true; },
   battle(b, t) {
     cx.game?.destroy();
-    cx.game = openBattle(app, cx.ses!, b, t, () => {
+    cx.game = openBattle(app, cx.ses!, b, t, (to) => {
       cx.game = null;
+      if (to === 'lesson') { train('lesson'); return; }
       const s = cx.ses;
       if (s?.S) { if (!war) ui.war(); else war.refresh(); } else if (s?.multi) setup(); else leave();
     });
   },
-  battleOver(r, rep) { cx.game?.over(r); save(); if (rep) pending = rep; },
+  battleOver(r, rep) { cx.game?.over(r); if (cx.ses?.drill && !r.quit) storage.set(TRAINED + 'drill', '1'); save(); if (rep) pending = rep; },
   lost(why) { leave(why); },
 };
 let pending: Parameters<WarScreen['report']>[0] = null;
@@ -169,6 +183,6 @@ function start(d: unknown) {
   else { if (room) { form.tab = 'net'; form.code = cleanCode(room[1]); form.invited = true; } setup(); }
   requestAnimationFrame(loop);
 }
-hot?.snapshot?.(() => (cx.ses?.role === 'solo' && cx.ses.S ? cx.ses.S : {}));
+hot?.snapshot?.(() => (cx.ses?.role === 'solo' && cx.ses.S && !cx.ses.lesson ? cx.ses.S : {}));
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? null);
 (window as unknown as { warsim: unknown }).warsim = { cx, clock, form };

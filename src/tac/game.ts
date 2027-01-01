@@ -15,18 +15,18 @@ const WIN: Record<string, [string, string, string, string]> = { // 공격 승, �
 export interface GameView { frame(dt: number): void; over(r: TacResult): void; say(m: string): void; destroy(): void; battle: Battle }
 
 /** 전투 화면. 시뮬레이션은 Session이 돌리고, 여기서는 입력을 모으고 그리기만 한다. */
-export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSetup, close: () => void): GameView {
+export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSetup, close: (to?: string) => void): GameView {
   const ground = paintGround(b), hu = ses.hu, multi = ses.multi;
   const touch = matchMedia('(pointer: coarse)').matches;
-  const H0 = b.humans[hu], my: TSide = H0.side, att = s.attacker === my, lead = H0.rank >= 4, K = KINDS[s.kind];
+  const drill = ses.drill, H0 = b.humans[hu], my: TSide = H0.side, att = s.attacker === my, lead = H0.rank >= 4, K = KINDS[s.kind];
   const hum = () => b.humans[hu], body = () => b.body(hu)!;
   const el = document.createElement('section');
-  el.className = 'tac' + (touch ? ' touch' : '');
+  el.className = `tac${touch ? ' touch' : ''}${drill ? ' drill' : ''}`;
   const tk = (i: TSide) => `<div class="tk n${s.sides[i].nation}"><b></b><span><i>${esc(s.sides[i].short)}</i> 남은 병력</span></div>`;
   el.innerHTML = `
     <canvas class="field" aria-label="전투 화면"></canvas>
     <header class="tac-top">${tk(0)}<div class="mid"><time></time><div class="zs"></div></div>${tk(1)}</header>
-    <p class="tac-msg" role="status"></p>
+    ${drill ? '<div class="tac-coach" role="status"></div>' : ''}<p class="tac-msg" role="status"></p>
     <canvas class="mini" width="190" aria-hidden="true"></canvas>
     <footer class="tac-bot">
       <div class="hp"><i></i></div>
@@ -70,6 +70,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     ? `<h3>쓰러졌습니다</h3><p>잠시 뒤 다음 병사로 이어서 싸웁니다.</p>${classes()}`
     : '<h3>쓰러졌습니다</h3><p>예비대가 없습니다. 살아 있는 전우가 있으면 그 병사로 옮겨 싸웁니다.</p>');
   const intro = () => {
+    if (drill) { show('intro', `<h2>전투 훈련</h2><p>금색 원과 위쪽 안내를 따라 ${drill.total}단계를 익힙니다. 5분이면 끝납니다.</p>${keysHelp}<button class="go" data-k="go">훈련 시작</button>`); return; }
     const me = s.sides[my], foe = s.sides[1 - my], n = (i: TSide) => b.left(i);
     show('intro', `<h2>${esc(s.op === 'quick' ? K.name : `${s.place} ${K.name}`)}</h2>
       <p>${att ? K.atk : K.def}</p>
@@ -78,7 +79,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
       <div><dt>적군</dt><dd>${esc(foe.label)}. 병력 ${n((1 - my) as TSide)}${foe.tanks ? `, 전차 ${foe.tanks}대` : ''}</dd></div></dl>
       ${classes()}${keysHelp}<button class="go" data-k="go">${multi ? '준비 완료' : '전투 시작'}</button>`);
   };
-  const menu = () => show('menu', `<h2>${multi ? '메뉴' : '일시정지'}</h2>${multi ? '<p>함께 하는 중이라 전투는 계속 진행됩니다.</p>' : ''}${keysHelp}<div class="row"><button class="go" data-k="go">계속하기</button><button data-k="mute">${muted ? '소리 켜기' : '소리 끄기'}</button><button data-k="quit">전장 이탈</button></div>${s.op === 'quick' ? '' : '<p class="note">이탈하면 공훈을 잃습니다.</p>'}`);
+  const menu = () => show('menu', `<h2>${multi ? '메뉴' : '일시정지'}</h2>${multi ? '<p>함께 하는 중이라 전투는 계속 진행됩니다.</p>' : ''}${keysHelp}<div class="row"><button class="go" data-k="go">계속하기</button><button data-k="mute">${muted ? '소리 켜기' : '소리 끄기'}</button><button data-k="quit">${drill ? '훈련 그만두기' : '전장 이탈'}</button></div>${drill || s.op === 'quick' ? '' : '<p class="note">이탈하면 공훈을 잃습니다.</p>'}`);
   const resume = () => {
     wake(); ses.paused = false;
     // 멈춘 사이 쓰러진 상태였다면 병과 고르는 창을 다시 띄운다.
@@ -144,7 +145,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     if (k === 'pause') pause();
     if (k === 'mute') { setMuted(!muted); menu(); }
     if (k === 'quit') ses.act({ t: 'quit' });
-    if (k === 'done') { destroy(); close(); return; }
+    if (k === 'done') { destroy(); close(t.dataset.to); return; }
     if (h === 'sp') one.special = true;
     if (h === 're') one.reload = true;
     if (h === 'cr') { crouch = !crouch; t.setAttribute('aria-pressed', String(crouch)); }
@@ -164,6 +165,11 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     const h = hum(), won = !r.quit && r.winner === my, t = WIN[s.kind] ?? WIN.base;
     const left = h.quit || (r.quit && !r.humans.some((x) => x.pid === ses.me && !x.quit));
     hud();
+    if (drill) {
+      show('over', won ? `<h2>훈련 완료</h2><p>이제 전장에 나갈 준비가 됐습니다. 지휘 훈련에서는 지도에서 사단을 움직이는 법을 배웁니다.</p><div class="row"><button class="go" data-k="done" data-to="lesson">지휘 훈련으로</button><button data-k="done">첫 화면으로</button></div>`
+        : '<h2>훈련 중단</h2><p>훈련 탭에서 언제든 다시 시작할 수 있습니다.</p><button class="go" data-k="done">첫 화면으로</button>');
+      return;
+    }
     show('over', `<h2>${won ? '승리' : left ? '전장 이탈' : '패배'}</h2>
       <p>${left && !won ? '부대를 두고 전장을 떠났습니다.' : t[(won ? 0 : 2) + (att ? 0 : 1)]}</p>
       <dl><div><dt>사살</dt><dd>${h.kills}</dd></div><div><dt>전사</dt><dd>${h.deaths}</dd></div><div><dt>아군 손실</dt><dd>${r.losses[my]}</dd></div><div><dt>적 손실</dt><dd>${r.losses[1 - my]}</dd></div></dl>
@@ -226,6 +232,10 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     }).join('');
   };
   const hud = () => {
+    if (drill) {
+      const q = drill.step, h = `<b>${Math.min(drill.total, Math.max(0, drill.i) + 1)}/${drill.total} ${q.title}</b><span>${touch ? q.touch : q.pc}</span>`, c = $('.tac-coach');
+      if (c.innerHTML !== h) c.innerHTML = h;
+    }
     const h = hum(), p = body(), gn = GUNS[p.cls], t = Math.max(0, Math.ceil(b.time));
     tks[0].textContent = String(b.left(0)); tks[1].textContent = String(b.left(1));
     $('time').textContent = b.time > 0 ? `${(t / 60) | 0}:${String(t % 60).padStart(2, '0')}` : s.kind === 'control' ? '0:00' : '연장전';

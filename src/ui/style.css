@@ -40,7 +40,9 @@ legend { margin-bottom: 6px; }
 .nat .n0[aria-pressed=true] { background: #41719f; color: #fff; } .nat .n1[aria-pressed=true] { background: #b54a33; color: #fff; }
 .nat .n2[aria-pressed=true] { background: #2c7564; color: #fff; } .nat .n3[aria-pressed=true] { background: #7355a6; color: #fff; }
 .desc { font-size: 15px; line-height: 1.45; min-height: 2.9em; }
-.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--dark); border-radius: 6px; padding: 4px; }
+.tip:empty { display: none; } .tip button { width: 100%; background: var(--gold); color: var(--dark); font-weight: 700; } .tip button:hover:not(:disabled) { background: #ffe07a; }
+.start .ops button { width: 100%; margin-top: 8px; } .ops b small { color: var(--gold); }
+.tabs { display: grid; grid-template-columns: 1fr 1.2fr 1.4fr 1fr; gap: 4px; background: var(--dark); border-radius: 6px; padding: 4px; }
 .tabs button { background: none; box-shadow: none; padding: 8px 4px; } .tabs button[aria-pressed=true] { background: var(--ink); font-weight: 700; }
 .err { background: #6b3527; padding: 10px 14px; border-radius: 4px; }
 .code { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .code b { font: 400 44px/1 var(--head); letter-spacing: .08em; color: var(--gold); user-select: all; }
@@ -70,7 +72,9 @@ legend { margin-bottom: 6px; }
 .score .out { opacity: .45; text-decoration: line-through; }
 aside .talk { padding: 10px 16px; background: var(--dark); }
 .live { position: absolute; left: 12px; top: 12px; max-width: min(360px, calc(100% - 190px)); background: var(--gold); color: var(--dark); border-radius: 6px; padding: 10px 14px; font-size: 15px; }
-.live:empty { display: none; } .live button { background: var(--dark); color: var(--gold); margin-top: 8px; } .live button:hover:not(:disabled) { background: #000; }
+.coach { position: absolute; left: 12px; top: 12px; width: min(380px, calc(100% - 190px)); background: #efe3b8; color: var(--dark); border-radius: 6px; padding: 12px 14px; box-shadow: 0 4px 0 #0005; line-height: 1.45; }
+.coach b, .tac-coach b { display: block; font: 400 20px/1.2 var(--head); margin-bottom: 4px; } .coach button { display: block; background: var(--dark); color: var(--gold); margin-top: 8px; } .coach ~ .toast { top: auto; bottom: 120px; } .coach button:hover:not(:disabled) { background: #000; }
+.coach:empty, .live:empty { display: none; } .live button { background: var(--dark); color: var(--gold); margin-top: 8px; } .live button:hover:not(:disabled) { background: #000; }
 .ops { display: grid; gap: 6px; background: var(--od); border-radius: 6px; padding: 12px; } .ops p { font-size: 14px; color: var(--dim); }
 .map { position: relative; overflow: hidden; background: #6c98a4; }
 .map canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
@@ -127,6 +131,8 @@ summary { display: grid; grid-template-columns: auto 1fr 54px; gap: 8px; align-i
 .modal .reveal { max-height: 200px; overflow: auto; font-size: 15px; }
 
 /* 전투 */
+.tac-coach { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 290px)); background: #efe3b8; color: var(--dark); border-radius: 6px; padding: 10px 16px; box-shadow: 0 4px 0 #0005; pointer-events: none; }
+.drill .tac-top { display: none; } .drill .tac-msg { top: 150px; }
 .tac { position: fixed; inset: 0; z-index: 10; background: #22241a; user-select: none; -webkit-user-select: none; }
 .tac .field { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: none; }
 .tac-top { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 7px 16px; background: #20231ae0; border-radius: 6px; pointer-events: none; }
@@ -168,7 +174,9 @@ kbd { font: 700 13px var(--body); padding: 2px 7px; background: var(--dark); bor
 @media (max-width: 560px) {
   .title { background: var(--od); } .title .bg { position: absolute; height: 190px; inset: 0 0 auto; }
   .start { min-height: 0; margin-top: 150px; justify-content: start; padding: 20px 16px 28px; box-shadow: none; } .start .foot { margin: 0 -16px -28px; padding: 12px 16px; }
-  .roles button { grid-template-columns: 78px 1fr; padding: 8px 10px; } .live { max-width: calc(100% - 24px); top: 64px; }
+  .roles button { grid-template-columns: 78px 1fr; padding: 8px 10px; } .live { max-width: calc(100% - 24px); top: 64px; } .coach { width: auto; right: 12px; top: 8px; padding: 9px 12px; font-size: 15px; } .coach ~ .zoom { top: auto; bottom: 12px; } .coach ~ .toast { top: auto; bottom: 70px; }
+  .tac-coach { left: 8px; right: 112px; top: 8px; width: auto; transform: none; padding: 9px 12px; font-size: 15px; } .drill.tac .mini { display: none; }
+  .tabs button { font-size: 15px; padding: 8px 2px; }
   .top { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; } .speed { grid-row: 2; grid-column: 1 / -1; } .speed button { flex: 1; }
   .many .score { grid-row: 2; grid-column: 1 / -1; margin: 0; justify-content: space-between; } .many .speed { grid-row: 3; }
   .score { font-size: 14px; gap: 9px; } .score b { font-size: 20px; }

@@ -2,7 +2,7 @@ import { runBots } from './bots';
 import { pick, rand, range } from './rng';
 import { modeOf } from './modes';
 import { CMD_NAMES, josa } from './text';
-import type { Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Seat, Side, SideState, State, WorldMap } from './types';
+import type { BotLevel, Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Seat, Side, SideState, State, WorldMap } from './types';
 
 export const MAX_STACK = 3;
 export const AIR_MAX = 2;
@@ -20,6 +20,9 @@ export const hostile = (S: State, a: Side, b: Side) => S.team[a] !== S.team[b];
 export const ours = (S: State, prov: number, side: Side) => S.team[S.owner[prov]] === S.team[side];
 export const short = (S: State, side: Side) => S.names[side].short;
 export const playerOf = (S: State, id: string) => S.players.find((p) => p.id === id);
+/** 봇 난이도는 사람이 없는 편에만 적용한다. 우리 편 봇은 늘 보통이다. */
+export const botLevel = (S: State, side: Side): BotLevel => (S.level === 1 || S.players.some((p) => S.team[p.side] === S.team[side]) ? 1 : S.level);
+export const skillOf = (S: State, seat: Seat) => (seat.human ? seat.skill : Math.max(0.05, Math.min(1, seat.skill + [-0.2, 0, 0.3][botLevel(S, seat.side)])));
 export const divLabel = (d: Div) => `제${d.num}${d.kind === 'armor' ? '기갑' : ''}사단`;
 export const clock = (h: number) => {
   const t = h + START_HOUR;
@@ -98,7 +101,7 @@ export function radio(S: State, d: Div, text: string, prov = d.loc) {
 }
 
 // ───────── 시작 ─────────
-export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic'): State {
+export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', level: BotLevel = 1): State {
   const mode = modeOf(modeId), N = mode.nations.length;
   const box = { rng: seed ^ 0x5bd1e995 };
   const owner = M.provs.map((p) => p.home);
@@ -127,7 +130,7 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic'):
     }
   });
   const S: State = {
-    v: 2, seed, rng: seed, hour: 0, mode: modeId, shape: M.shape, team: mode.team.slice(), names: mode.nations.map(({ name, short }) => ({ name, short })),
+    v: 2, level, seed, rng: seed, hour: 0, mode: modeId, shape: M.shape, team: mode.team.slice(), names: mode.nations.map(({ name, short }) => ({ name, short })),
     out: Array(N).fill(false), endHour: mode.days * 24, owner, divs, seats,
     sides: mode.nations.map((): SideState => ({ prod: [50, 25, 25], stock: [10, 2, 2], prio: null, air: 1, airAt: 30, obj: [null, null], plan: [null, null] })),
     battles: [], log: [], logId: 0, players: [], winner: null, endReason: '',
@@ -186,11 +189,11 @@ export const capitalOf = (M: WorldMap, side: Side) => M.provs.find((p) => p.capi
 export function upgrade(raw: unknown): State | null {
   const o = raw as { v?: number; player?: Player | null } & Record<string, unknown> | null;
   if (!o || typeof o !== 'object') return null;
-  if (o.v === 2) return Array.isArray(o.players) ? o as unknown as State : null;
+  if (o.v === 2) return Array.isArray(o.players) ? { level: 1, ...o } as unknown as State : null;
   if (o.v !== 1 || !o.player) return null;
   const { player, ...rest } = o;
   const mode = modeOf('classic');
-  const S = { ...rest, v: 2, mode: 'classic', shape: 'continent', team: [0, 1], names: mode.nations.map(({ name, short }) => ({ name, short })), out: [false, false], endHour: 960, players: [{ ...player, id: 'me' }] } as unknown as State;
+  const S = { ...rest, v: 2, level: 1, mode: 'classic', shape: 'continent', team: [0, 1], names: mode.nations.map(({ name, short }) => ({ name, short })), out: [false, false], endHour: 960, players: [{ ...player, id: 'me' }] } as unknown as State;
   for (const d of S.divs) { d.seat = d.side * 11 + 2 + d.num; d.cutUntil = 0; }
   for (const l of S.log) l.to = '';
   return S;
@@ -368,7 +371,7 @@ function fight(S: State, M: WorldMap) {
     const atkSide = atk[0].side;
     const def = enemiesAt(S, p.id, atkSide);
     if (!def.length) continue;
-    const sk = (d: Div) => seatOfDiv(S, d).skill;
+    const sk = (d: Div) => skillOf(S, seatOfDiv(S, d));
     const top = (a: Div[], f: (d: Div) => number) => a.map(f).sort((x, y) => y - x).slice(0, MAX_STACK).reduce((x, y) => x + y, 0);
     const dirs = new Set(atk.map((d) => d.loc)).size;
     const A = top(atk, (d) => atkPower(d, p, sk(d)) * (M_SEA(p, d) ? 0.72 : 1)) * (1 + 0.18 * (dirs - 1));

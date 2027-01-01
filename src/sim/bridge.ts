@@ -1,7 +1,7 @@
-import { AIR_MAX, addMerit, battleOf, divLabel, enemiesAt, log, playerLevel, retreat, seatOfDiv, short } from './engine';
+import { AIR_MAX, addMerit, battleOf, botLevel, divLabel, enemiesAt, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
 import { rand } from './rng';
 import { josa } from './text';
-import type { Battle, Div, Player, Side, State, Terrain, WorldMap } from './types';
+import type { Battle, BotLevel, Div, Player, Side, State, Terrain, WorldMap } from './types';
 import { KINDS, type TacKind, type TacResult, type TacSetup, type TacSideSetup, type TSide } from '../tac/types';
 
 /** 이 사람이 지금 들어갈 수 있는 전투 */
@@ -35,14 +35,14 @@ function sideSetup(S: State, ds: Div[], side: Side): TacSideSetup {
   const n = Math.max(1, ds.length);
   const sum = (f: (d: Div) => number) => ds.reduce((a, d) => a + f(d), 0);
   const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
-  const cmd = sum((d) => seatOfDiv(S, d).skill) / n;
+  const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n;
   return {
     label: ds.map(divLabel).join(', ') || '수비대', nation: side, short: short(S, side),
     tickets: Math.round(18 + Math.min(200, men) * 0.16 + org * 0.1),
     skill: Math.min(1, 0.2 + org / 190 + cmd * 0.25),
     tanks: Math.min(2, Math.round(tanks / 20)),
     strikes: Math.min(1, S.sides[side].air),
-    ammo: ds.every((d) => d.supplied) ? 1 : 0.5,
+    ammo: ds.every((d) => d.supplied) ? 1 : 0.5, bot: botLevel(S, side),
   };
 }
 /** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
@@ -74,8 +74,8 @@ function make(S: State, M: WorldMap, prov: number, kind: TacKind, atk: number[],
   });
 }
 /** 전략 없이 바로 한 판 */
-export function quickSetup(kind: TacKind, terrain: Terrain, attacker: TSide, seed: number, size = 1): TacSetup {
-  const side = (i: number): TacSideSetup => ({ label: i ? '카르덴 부대' : '벨로아 부대', nation: i, short: i ? '카르덴' : '벨로아', tickets: Math.round(46 * size), skill: 0.65, tanks: 1, strikes: 1, ammo: 1 });
+export function quickSetup(kind: TacKind, terrain: Terrain, attacker: TSide, seed: number, bots: [BotLevel, BotLevel] = [1, 1]): TacSetup {
+  const side = (i: number): TacSideSetup => ({ label: i ? '카르덴 부대' : '벨로아 부대', nation: i, short: i ? '카르덴' : '벨로아', tickets: 46, skill: 0.65, tanks: 1, strikes: 1, ammo: 1, bot: bots[i] });
   return shape({ kind, seed, terrain, place: KINDS[kind].name, prov: -1, attacker, sides: [side(0), side(1)], trench: kind === 'control' ? 0 : 0.5, night: false, atk: [], def: [], op: 'quick' });
 }
 export const tacSideOf = (t: TacSetup, S: State, nation: Side): TSide | -1 =>
