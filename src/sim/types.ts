@@ -1,0 +1,67 @@
+export type Pt = [number, number];
+export type Side = 0 | 1;
+export type CorpsNo = 0 | 1;
+export type Terrain = 'plain' | 'forest' | 'hill' | 'city';
+
+export interface Province {
+  id: number; x: number; y: number; c: number; r: number; name: string;
+  terrain: Terrain; vp: number; adj: number[]; home: Side; capital: boolean;
+}
+/** 시드만 있으면 다시 만들 수 있어서 저장하지 않는다. */
+export interface WorldMap {
+  seed: number; w: number; h: number; provs: Province[]; shapes: Pt[][];
+  borders: { a: number; b: number; line: Pt[] }[];
+}
+
+export type Level = 'S' | 'C' | 'D';
+/** 자리 하나. 사람이든 봇이든 같은 자리에 앉고 같은 명령만 쓸 수 있다. */
+export interface Seat {
+  id: number; side: Side; level: Level; idx: number;
+  name: string; aggr: number; loyal: number; skill: number; human: boolean;
+}
+export interface DivOrder { kind: 'attack' | 'hold'; target: number; since: number }
+export interface Div {
+  id: number; side: Side; corps: CorpsNo; num: number; kind: 'inf' | 'armor';
+  loc: number; men: number; tanks: number; guns: number; org: number; dig: number;
+  supplied: boolean; outH: number;
+  moveTo: number; prog: number; path: number[];
+  order: DivOrder | null; excuse: string; pressedUntil: number;
+  alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number;
+}
+export interface Objective { target: number; stance: 'attack' | 'defend' }
+export interface SideState {
+  prod: [number, number, number]; stock: [number, number, number];
+  prio: CorpsNo | null; air: number; airAt: number;
+  obj: [Objective | null, Objective | null];
+  plan: [{ target: number; until: number } | null, { target: number; until: number } | null];
+}
+export interface Battle {
+  prov: number; atkSide: Side; atk: number[]; def: number[]; since: number; ratio: number;
+}
+export interface LogItem {
+  id: number; h: number; side: Side | -1; kind: 'radio' | 'front' | 'order' | 'career';
+  from: string; text: string; corps: CorpsNo | -1; div: number; prov: number;
+}
+export interface Player {
+  name: string; side: Side; seat: number; // -1이면 병사
+  div: number; merit: number; trust: number; rank: number;
+  kills: number; deaths: number; battles: number; wins: number;
+  raidAt: number; battleAt: number; offer: Level | null; judgedAt: number;
+}
+export interface State {
+  v: 1; seed: number; rng: number; hour: number;
+  owner: Side[]; divs: Div[]; seats: Seat[]; sides: [SideState, SideState];
+  battles: Battle[]; log: LogItem[]; logId: number;
+  player: Player | null; winner: Side | -1 | null; endReason: string;
+}
+export type Cmd =
+  | { t: 'prod'; prod: [number, number, number] }
+  | { t: 'prio'; corps: CorpsNo | null }
+  | { t: 'objective'; corps: CorpsNo; target: number; stance: 'attack' | 'defend' }
+  | { t: 'air'; prov: number }
+  | { t: 'askAir'; prov: number }
+  | { t: 'fire'; div: number }
+  | { t: 'press'; div: number }
+  | { t: 'order'; div: number; kind: 'attack' | 'hold'; target: number }
+  | { t: 'move'; div: number; target: number }
+  | { t: 'halt'; div: number };
