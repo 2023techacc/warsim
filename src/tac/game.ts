@@ -5,6 +5,8 @@ import { CLASSES, GUNS, IDLE, KINDS, LOB, type Cls, type Input, type TacResult, 
 import { TERRAIN_NAME, esc } from '../sim/text';
 import type { Session } from '../ui/session';
 import { briefing } from '../ui/campaign';
+import { closeCodex, openCodex } from '../ui/codex';
+import { shelter } from './hide';
 
 const CLS_NOTE: Record<Cls, string> = { rifle: '정확한 소총, 수류탄 3발', mg: '연사, 수류탄 1발', at: '단기관총, 로켓 3발', mortar: '벽 너머로 쏘는 박격포, 권총' };
 const THROW: Record<Cls, string> = { rifle: '투척', mg: '투척', at: '로켓', mortar: '박격포' };
@@ -45,6 +47,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     <footer class="tac-bot">
       <div class="hp"><i></i></div>
       <div class="gun"><strong></strong> <span class="ammo"></span><span class="sp"></span></div>
+      <div class="cov"></div>
       <div class="kd"></div>
     </footer>
     <div class="tac-btns"><button data-k="pause">${multi ? '메뉴' : '일시정지'}</button></div>
@@ -77,14 +80,15 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
   const classes = (note = '') => `<div class="cls">${CLASSES.map((c) => `<button data-cls="${c}" aria-pressed="${hum().cls === c}"><b>${GUNS[c].name}</b><span>${CLS_NOTE[c]}</span></button>`).join('')}</div>${note}`;
   const keysHelp = touch
     ? '<p>왼쪽을 끌어 이동하고, 오른쪽을 끌어 조준합니다. 오른쪽을 멀리 끌면 사격합니다.</p>'
-    : `<ul class="keys"><li><kbd>WASD</kbd> 이동</li><li><kbd>마우스</kbd> 조준, 사격</li><li><kbd>Shift</kbd> 달리기</li><li><kbd>C</kbd> 숙이기</li><li><kbd>R</kbd> 장전</li><li><kbd>G</kbd> 수류탄, 로켓, 박격포</li>${call ? '<li><kbd>V</kbd> 포격 요청</li>' : ''}${lead ? '<li><kbd>B</kbd> 폭격 요청</li><li><kbd>F</kbd> 분대 따르기, 진격</li>' : ''}</ul>`;
+    : `<ul class="keys"><li><kbd>WASD</kbd> 이동</li><li><kbd>마우스</kbd> 조준, 사격</li><li><kbd>Shift</kbd> 달리기</li><li><kbd>C</kbd> 숙이기</li><li><kbd>R</kbd> 장전</li><li><kbd>G</kbd> 수류탄, 로켓, 박격포</li>${call ? '<li><kbd>V</kbd> 포격 요청</li>' : ''}${lead ? '<li><kbd>B</kbd> 폭격 요청</li><li><kbd>F</kbd> 분대 따르기, 진격</li>' : ''}<li><kbd>H</kbd> 도감</li></ul>`;
+  const guide = '<button data-k="codex">도감</button>';
   const show = (k: typeof open, html: string) => { open = k; card.className = `tac-card${k === 'dead' ? ' slim' : ''}`; card.innerHTML = `<div>${html}</div>`; card.hidden = false; };
   const hide = () => { open = ''; card.hidden = true; };
   const deadCard = () => show('dead', b.tickets[my] > 0
     ? `<h3>쓰러졌습니다</h3><p>잠시 뒤 다음 병사로 이어서 싸웁니다.</p>${classes()}`
     : '<h3>쓰러졌습니다</h3><p>예비대가 없습니다. 살아 있는 전우가 있으면 그 병사로 옮겨 싸웁니다.</p>');
   const intro = () => {
-    if (drill) { show('intro', `<h2>전투 훈련</h2><p>금색 원과 위쪽 안내를 따라 ${drill.total}단계를 익힙니다. 5분이면 끝납니다.</p>${keysHelp}<button class="go" data-k="go">훈련 시작</button>`); return; }
+    if (drill) { show('intro', `<h2>전투 훈련</h2><p>금색 원과 위쪽 안내를 따라 ${drill.total}단계를 익힙니다. 5분이면 끝납니다.</p>${keysHelp}<div class="row"><button class="go" data-k="go">훈련 시작</button>${guide}</div>`); return; }
     const me = s.sides[my], foe = s.sides[1 - my], n = (i: TSide) => b.left(i);
     const quest = ses.S ? undefined : ses.mission;
     show('intro', `${quest ? briefing(quest) : `<h2>${esc(s.op === 'quick' ? K.name : `${s.place} ${K.name}`)}</h2>
@@ -92,9 +96,9 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
       <dl><div><dt>지형</dt><dd>${TERRAIN_NAME[s.terrain]}${s.trench > 0.2 && s.kind !== 'control' ? ', 참호' : ''}${s.night ? ', 밤' : ''}</dd></div>
       <div><dt>아군</dt><dd>${esc(me.label)}. 병력 ${n(my)}${me.tanks ? `, 전차 ${me.tanks}대` : ''}${me.ammo < 1 ? ', 탄약 부족' : ''}</dd></div>
       <div><dt>적군</dt><dd>${esc(foe.label)}. 병력 ${n((1 - my) as TSide)}${foe.tanks ? `, 전차 ${foe.tanks}대` : ''}</dd></div></dl>
-      ${classes()}${keysHelp}<button class="go" data-k="go">${multi ? '준비 완료' : '전투 시작'}</button>`);
+      ${classes()}${keysHelp}<div class="row"><button class="go" data-k="go">${multi ? '준비 완료' : '전투 시작'}</button>${guide}</div>`);
   };
-  const menu = () => show('menu', `<h2>${multi ? '메뉴' : '일시정지'}</h2>${multi ? '<p>함께 하는 중이라 전투는 계속 진행됩니다.</p>' : ''}${keysHelp}<div class="row"><button class="go" data-k="go">계속하기</button><button data-k="mute">${muted ? '소리 켜기' : '소리 끄기'}</button><button data-k="quit">${drill ? '훈련 그만두기' : '전장 이탈'}</button></div>${drill || s.op === 'quick' ? '' : '<p class="note">이탈하면 공훈을 잃습니다.</p>'}`);
+  const menu = () => show('menu', `<h2>${multi ? '메뉴' : '일시정지'}</h2>${multi ? '<p>함께 하는 중이라 전투는 계속 진행됩니다.</p>' : ''}${keysHelp}<div class="row"><button class="go" data-k="go">계속하기</button>${guide}<button data-k="mute">${muted ? '소리 켜기' : '소리 끄기'}</button><button data-k="quit">${drill ? '훈련 그만두기' : '전장 이탈'}</button></div>${drill || s.op === 'quick' ? '' : '<p class="note">이탈하면 공훈을 잃습니다.</p>'}`);
   const resume = () => {
     wake(); ses.paused = false;
     // 멈춘 사이 쓰러진 상태였다면 병과 고르는 창을 다시 띄운다.
@@ -129,6 +133,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
   const kd = (e: KeyboardEvent) => {
     if (e.code === 'Escape' || e.code === 'KeyP') { if (!e.repeat) { if (open === 'menu') resume(); else pause(); } return; }
     keys.add(e.code);
+    if (e.code === 'KeyH' && !e.repeat && open !== 'over') { const quick = open === '' || open === 'dead'; if (quick) pause(); openCodex('field', b, quick ? resume : undefined); return; }
     if (blocked()) return;
     if (/^(Arrow|Space|Key[WASDCRGFBV]$)/.test(e.code)) e.preventDefault();
     if (e.repeat) return;
@@ -170,6 +175,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     if (cls) { ses.act({ t: 'cls', cls: cls as Cls }); for (const q of t.parentElement!.children) q.setAttribute('aria-pressed', String(q === t)); }
     if (k === 'go') resume();
     if (k === 'pause') pause();
+    if (k === 'codex') openCodex('field', b);
     if (k === 'mute') { setMuted(!muted); menu(); }
     if (k === 'quit') ses.act({ t: 'quit' });
     if (k === 'done') { destroy(); close(t.dataset.to); return; }
@@ -184,12 +190,13 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
   });
 
   const destroy = () => {
-    ro.disconnect(); el.remove();
+    closeCodex(); ro.disconnect(); el.remove();
     removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('blur', blur);
     removeEventListener('pointerup', release); removeEventListener('pointercancel', release); removeEventListener('pointermove', move);
   };
   const over = (r: TacResult, note = '') => {
     if (open === 'over') return;
+    closeCodex();
     const h = hum(), won = !r.quit && r.winner === my, t = WIN[s.kind] ?? WIN.base;
     const left = h.quit || (r.quit && !r.humans.some((x) => x.pid === ses.me && !x.quit));
     hud();
@@ -268,7 +275,9 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     $('.ammo').textContent = p.reload > 0 ? '장전 중' : `${p.mag} / ${gn.mag}`;
     $('.sp').textContent = ` ${AMMO[gn.special]} ${p.special}${call ? ` · 포격 ${b.shells[my]}${b.shells[my] && b.shellCd[my] > 0 ? ` (${Math.ceil(b.shellCd[my])}초)` : ''}` : ''}${lead ? ` · 폭격 ${b.strikes[my]}` : ''}`;
     if (touch) $('[data-h=sp]').textContent = THROW[p.cls];
-    $('.kd').textContent = `사살 ${h.kills}${h.deaths ? ` · 전사 ${h.deaths}` : ''}${crouch ? ' · 숙임' : ''}`;
+    $('.kd').textContent = `사살 ${h.kills}${h.deaths ? ` · 전사 ${h.deaths}` : ''}`;
+    const sh = shelter(b.f, p.x, p.y, p.crouch), cov = p.alive ? `<b>${sh.name}</b> ${sh.note}` : '', ce = $('.cov');
+    if (ce.innerHTML !== cov) ce.innerHTML = cov;
     minimap(mini, b, hu);
   };
   intro(); hud();

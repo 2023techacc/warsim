@@ -2,7 +2,7 @@ import { rand, range, type RngBox } from '../sim/rng';
 import { josa } from '../sim/text';
 import type { BotLevel } from '../sim/types';
 import { gridClear, makeField, makeGrid, route, type Grid } from './field';
-import { guard, hidePoints, stops } from './hide';
+import { COVER, guard, hidePoints, stops } from './hide';
 import { TIME, GUNS, IDLE, LOB, type Bullet, type Cls, type Corpse, type Ev, type Field, type Fx, type Human, type Incoming, type Input, type Nade, type Pos, type TacResult, type TacSetup, type Tank, type TSide, type Unit } from './types';
 
 const SPEED = 92, UNIT_R = 9;
@@ -178,9 +178,9 @@ export class Battle {
   }
   /** 지금 자리에서 총알을 흘려보낼 확률 */
   private cover(u: Unit) {
-    for (const t of this.f.trenches) if (u.x > t.x && u.x < t.x + t.w && u.y > t.y && u.y < t.y + t.h) return u.crouch ? 0.7 : 0.5;
-    for (const c of this.f.craters) if (Math.hypot(u.x - c.x, u.y - c.y) < c.r) return u.crouch ? 0.5 : 0.25;
-    return u.crouch ? 0.22 : 0;
+    for (const t of this.f.trenches) if (u.x > t.x && u.x < t.x + t.w && u.y > t.y && u.y < t.y + t.h) return COVER.trench[u.crouch ? 1 : 0];
+    for (const c of this.f.craters) if (Math.hypot(u.x - c.x, u.y - c.y) < c.r) return COVER.crater[u.crouch ? 1 : 0];
+    return COVER.open[u.crouch ? 1 : 0];
   }
 
   update(dt: number) {

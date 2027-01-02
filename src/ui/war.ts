@@ -8,6 +8,7 @@ import { airMax, capOf, tplOf } from '../sim/rules';
 import { TERRAIN_NAME, esc, josa } from '../sim/text';
 import type { Battle, BotLevel, Cmd, CorpsNo, Div, Player, State } from '../sim/types';
 import { KINDS } from '../tac/types';
+import { codexOpen, openCodex } from './codex';
 import { MapView, fightNote } from './mapView';
 import { roleName } from './setup';
 import type { Act, Role, Session } from './session';
@@ -220,11 +221,12 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     }
     return `<div>${info}<div class="row">${btn.join('')}<button data-k="close">닫기</button></div></div>`;
   };
+  const book = '<button data-k="codex">도감</button>';
   const modal = (S: State): string => {
     const p = me() ?? (spy() ? undefined : ses.meP);
     if (report) return `<h2>${report.title}</h2><ul>${report.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul><button class="go" data-k="ok">확인</button>`;
     if (lesson?.finished) return `<h2>지휘 훈련 완료</h2><p>이제 전쟁을 시작해 보십시오. 처음에는 난이도 쉬움에서 사단장이나 병사로 시작하는 편이 좋습니다.</p><div class="row"><button class="go" data-k="title" data-to="war">전쟁 하러 가기</button><button data-k="title">첫 화면으로</button></div>`;
-    if (lesson && menu) return `<h2>메뉴</h2><p>지휘 훈련 중입니다. 저장해 둔 전쟁은 그대로 있습니다.</p><div class="row"><button class="go" data-k="closemenu">계속하기</button><button data-k="title">훈련 그만두기</button></div>`;
+    if (lesson && menu) return `<h2>메뉴</h2><p>지휘 훈련 중입니다. 저장해 둔 전쟁은 그대로 있습니다.</p><div class="row"><button class="go" data-k="closemenu">계속하기</button>${book}<button data-k="title">훈련 그만두기</button></div>`;
     if (S.camp && S.winner !== null) return ses.result;
     if (S.winner !== null) {
       const won = p && S.winner === S.team[p.side];
@@ -232,7 +234,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
         <h3>지휘관들의 본모습</h3><ul class="reveal">${divsOf(S, p.side).map((d) => `<li><b>${divLabel(d)}</b> ${who(S, d)}</li>`).join('')}</ul>${plans(S, p.side)}` : `<ul class="reveal">${S.names.map((n, i) => `<li><b class="n${i}">${n.short}</b> ${S.out[i] ? '항복' : `도시 점수 ${vpOf(S, M, i)}, 남은 사단 ${divsOf(S, i).filter((d) => d.alive).length}개`}</li>`).join('')}</ul>`}
         ${ses.role === 'guest' ? '<p class="note">방장이 새 판을 열면 대기실로 돌아갑니다.</p><button data-k="title">방 나가기</button>' : `<button class="go" data-k="title">${multi ? '대기실로' : '새 전쟁'}</button>`}`;
     }
-    if (help && spy()) return `<h2>${modeOf(S.mode).name}, 관전</h2><p>봇과 사람이 벌이는 전쟁을 지켜봅니다. 전황 칸에서 한 나라를 고르면 그 나라에 보이는 만큼만 볼 수 있습니다.</p><p>${ses.idle ? '벌어지는 전투에서 직접 보기를 누르면 전장을 볼 수 있습니다.' : '누군가 전투에 들어가면 지도 위 안내판에서 그 전투를 볼 수 있습니다.'} 작은 깃발은 군단의 목표입니다.</p><button class="go" data-k="start">${multi ? '확인' : '시작하기'}</button>`;
+    if (help && spy()) return `<h2>${modeOf(S.mode).name}, 관전</h2><p>봇과 사람이 벌이는 전쟁을 지켜봅니다. 전황 칸에서 한 나라를 고르면 그 나라에 보이는 만큼만 볼 수 있습니다.</p><p>${ses.idle ? '벌어지는 전투에서 직접 보기를 누르면 전장을 볼 수 있습니다.' : '누군가 전투에 들어가면 지도 위 안내판에서 그 전투를 볼 수 있습니다.'} 작은 깃발은 군단의 목표입니다.</p><div class="row"><button class="go" data-k="start">${multi ? '확인' : '시작하기'}</button>${book}</div>`;
     if (help && p) {
       const lv = playerLevel(S, p), m = modeOf(S.mode), days = Math.round(S.endHour / 24), hold = m.holdout !== undefined;
       const who = (ally: boolean) => S.names.filter((_, i) => i !== p.side && hostile(S, i, p.side) !== ally).map((x) => x.short).join(', ');
@@ -244,17 +246,17 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
         S: `지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다.${alliesOf(S, p.side).length ? ' 동맹에게 함께 치거나 지켜 달라고 부탁하고 물자도 보낼 수 있습니다.' : ''}`,
       };
       const quest = ses.mission;
-      if (quest) return `${briefing(quest)}<p>${t[lv]}</p><p>보급은 수도와 이어진 땅에만 닿습니다. 금색 점선이 목표입니다.</p>${lv === 'S' && alliesOf(S, p.side).length ? '<p>동맹의 부탁은 지휘 칸 위에 뜹니다. 지도에서 지역을 눌러 함께 치거나 지켜 달라고 부탁할 수도 있습니다.</p>' : ''}<button class="go" data-k="start">${S.hour ? '확인' : '임무 시작'}</button>`;
+      if (quest) return `${briefing(quest)}<p>${t[lv]}</p><p>보급은 수도와 이어진 땅에만 닿습니다. 금색 점선이 목표입니다.</p>${lv === 'S' && alliesOf(S, p.side).length ? '<p>동맹의 부탁은 지휘 칸 위에 뜹니다. 지도에서 지역을 눌러 함께 치거나 지켜 달라고 부탁할 수도 있습니다.</p>' : ''}<div class="row"><button class="go" data-k="start">${S.hour ? '확인' : '임무 시작'}</button>${book}</div>`;
       return `<h2>${m.name}, ${roleName(lv)}</h2><p>${desc}</p><p>${t[lv]}</p>
         <p>${hold ? `공격 쪽은 ${days}일 안에 수도를 빼앗아야 합니다.` : S.names.length === 2 ? `적 수도를 점령하거나 적의 도시 대부분을 빼앗으면 이깁니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.` : `수도를 잃은 나라는 항복하고 땅은 점령국이 가져갑니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.`}</p>
         <p>보급은 수도${m.cityBase || M.split ? '나 도시' : ''}와 이어진 땅에만 닿습니다. 길이 끊긴 사단은 빠르게 약해지고, 물러날 곳이 없으면 항복합니다.</p>
-        ${multi ? '<p>누군가 전투에 들어가면 전쟁의 시간은 멈추고, 같은 편이나 상대편도 그 전장에 들어올 수 있습니다.</p>' : ''}<button class="go" data-k="start">${multi ? '확인' : '시작하기'}</button>`;
+        ${multi ? '<p>누군가 전투에 들어가면 전쟁의 시간은 멈추고, 같은 편이나 상대편도 그 전장에 들어올 수 있습니다.</p>' : ''}<div class="row"><button class="go" data-k="start">${multi ? '확인' : '시작하기'}</button>${book}</div>`;
     }
-    if (menu && S.camp) return `<h2>${ses.mission?.name ?? '메뉴'}</h2><p>진행 상황은 이 브라우저에 자동 저장됩니다. 나중에 캠페인 탭에서 이어 할 수 있습니다.</p><div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">임무 설명</button><button data-k="title" data-to="retry">처음부터</button><button data-k="title">임무 목록으로</button></div>`;
+    if (menu && S.camp) return `<h2>${ses.mission?.name ?? '메뉴'}</h2><p>진행 상황은 이 브라우저에 자동 저장됩니다. 나중에 캠페인 탭에서 이어 할 수 있습니다.</p><div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">임무 설명</button>${book}<button data-k="title" data-to="retry">처음부터</button><button data-k="title">임무 목록으로</button></div>`;
     if (menu) return `<h2>메뉴</h2>${multi ? `<p>방 코드 <b>${ses.code}</b>. 중간에 들어온 친구도 봇의 자리를 맡을 수 있습니다.</p><ul class="people">${ses.people.map((q) => `<li><b>${esc(q.name)}</b><span>${seatName(S, q.id)}</span></li>`).join('')}</ul>` : '<p>진행 상황은 이 브라우저에 자동 저장됩니다.</p>'}
         ${p ? `<h3>자리 바꾸기</h3><p>비운 자리는 봇이 이어받습니다. 공훈은 처음부터 쌓습니다.</p><div class="joinrow">${seatList(S, [p.side])}<button data-k="sit">바꾸기</button></div>${ses.canWatch ? '<div class="row"><button data-k="watch">관전하기</button></div>' : ''}` : ''}
         ${ses.boss ? (ses.idle ? ['level'] as const : ['level', 'ally'] as const).map((k) => `<h3>${ses.idle ? '봇' : k === 'level' ? '상대 봇' : '우리 편 봇'} 난이도</h3><div class="chips fit">${LEVELS.map((l) => `<button data-${k}="${l.id}" ${press((S[k] ?? 1) === l.id)}>${l.name}</button>`).join('')}</div>`).join('') + (S.rules ? '<p class="note">커스텀에서 따로 정한 나라, 지휘관, 소대는 그대로입니다.</p>' : '') : ''}
-        <div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">도움말</button>${multi ? '<button data-k="copy">초대 링크 복사</button>' : ''}<button data-k="title">${ses.role === 'guest' ? '방 나가기' : multi ? '전쟁 끝내기' : spy() ? '관전 끝내기' : '전쟁 포기'}</button></div>`;
+        <div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">도움말</button>${book}${multi ? '<button data-k="copy">초대 링크 복사</button>' : ''}<button data-k="title">${ses.role === 'guest' ? '방 나가기' : multi ? '전쟁 끝내기' : spy() ? '관전 끝내기' : '전쟁 포기'}</button></div>`;
     return '';
   };
   const seatName = (S: State, id: string) => {
@@ -264,7 +266,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     const lv = playerLevel(S, p);
     return `${short(S, p.side)} ${lv === 'S' ? '총사령관' : lv === 'C' ? `${S.seats[p.seat].idx + 1}군단장` : `${divLabel(S.divs[p.div])}${lv === 'D' ? '장' : ' 병사'}`}`;
   };
-  const isModal = () => !app.querySelector<HTMLElement>('.modal')?.hidden;
+  const isModal = () => codexOpen() || !app.querySelector<HTMLElement>('.modal')?.hidden;
   /** 상대가 쓴 작전을 끝난 뒤에 밝힌다. */
   const plans = (S: State, side: number) => {
     const n = new Map<string, number>();
@@ -337,6 +339,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       case 'watch': act({ t: 'seat', side: 0, role: 'watch', idx: 0 }); menu = false; break;
       case 'see': act({ t: 'watch' }); break;
       case 'menu': menu = true; break;
+      case 'codex': openCodex('map'); return;
       case 'closemenu': menu = false; break;
       case 'help': menu = false; help = true; break;
       case 'start': help = false; if (S.hour === 0 && !multi) ses.setSpeed(1); break;

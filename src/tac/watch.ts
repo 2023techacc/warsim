@@ -1,5 +1,6 @@
 import { esc } from '../sim/text';
 import type { Session } from '../ui/session';
+import { closeCodex, openCodex } from '../ui/codex';
 import { muted, play, setMuted, wake } from './audio';
 import { clockText, zoneChips, type GameView } from './game';
 import { draw, minimap, paintGround, type Cam } from './render';
@@ -20,7 +21,7 @@ export function openWatch(root: HTMLElement, ses: Session, b: Battle, s: TacSetu
     <header class="tac-top">${tk(0)}<div class="mid"><time></time><div class="zs"></div></div>${tk(1)}</header>
     <p class="tac-msg" role="status"></p>
     <canvas class="mini" width="190" aria-hidden="true"></canvas>
-    <div class="tac-btns"><button data-k="quit">관전 끝내기</button></div>
+    <div class="tac-btns"><button data-k="codex">도감</button><button data-k="quit">관전 끝내기</button></div>
     <footer class="watchbar"><p></p><div class="row"></div></footer>
     <div class="tac-card" hidden></div>`;
   root.append(el);
@@ -77,10 +78,13 @@ export function openWatch(root: HTMLElement, ses: Session, b: Battle, s: TacSetu
     if (e.code === 'KeyQ') next(-1);
     if (e.code === 'KeyE') next(1);
     if (e.code === 'KeyF') mode = 'auto';
+    if (e.code === 'KeyH') book();
     hudT = 0;
   };
   const ku = (e: KeyboardEvent) => { keys.delete(e.code); }, blur = () => keys.clear();
   addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('blur', blur);
+  /** 혼자 볼 때는 도감을 읽는 동안 멈춘다. */
+  const book = () => { const was = ses.paused; if (!multi) ses.paused = true; openCodex('field', b, () => { if (!multi && !done) ses.paused = was; }); };
   const ptr = new Map<number, { x: number; y: number }>();
   let moved = 0;
   const at = (e: PointerEvent | WheelEvent) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -118,15 +122,16 @@ export function openWatch(root: HTMLElement, ses: Session, b: Battle, s: TacSetu
     if (k === 'in') zoom(1.25);
     if (k === 'out') zoom(0.8);
     if (k === 'mute') setMuted(!muted);
+    if (k === 'codex') { book(); return; }
     if (k === 'quit') { leaving = true; ses.act({ t: 'quit' }); return; }
     if (k === 'done') { destroy(); close(); return; }
     hudT = 0; t.blur();
   });
-  const destroy = () => { ro.disconnect(); el.remove(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('blur', blur); };
+  const destroy = () => { closeCodex(); ro.disconnect(); el.remove(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('blur', blur); };
 
   const over = (r: TacResult) => {
     if (done) return;
-    done = true;
+    done = true; closeCodex();
     if (leaving) { destroy(); close(); return; }
     hud();
     const sd = (i: TSide) => `<div><dt>${esc(s.sides[i].short)} 손실</dt><dd>${r.losses[i]}</dd></div>`;

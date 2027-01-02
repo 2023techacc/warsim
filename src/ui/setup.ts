@@ -115,7 +115,7 @@ export function setupScreen(h: SetupHost): Screen {
   const pv = new Preview(), lobby = h.lobby();
   let atlas: Atlas | null = null;
   app.innerHTML = `<main class="title"><canvas class="bg" aria-hidden="true"></canvas><form class="start">
-    ${lobby ? '<h1>대기실</h1><div class="code"></div><ul class="people"></ul>' : `<h1>장군과 병사</h1><p class="lead">한 자리는 당신이, 나머지는 성격이 다른 봇이 맡습니다.</p><nav class="tabs"></nav><div class="tip"></div>`}
+    ${lobby ? '<div class="topline"><h1>대기실</h1><button type="button" data-go="codex">도감</button></div><div class="code"></div><ul class="people"></ul>' : `<div class="topline"><h1>장군과 병사</h1><button type="button" data-go="codex">도감</button></div><p class="lead">한 자리는 당신이, 나머지는 성격이 다른 봇이 맡습니다.</p><nav class="tabs"></nav><div class="tip"></div>`}
     <div class="stack opt"></div>
     ${lobby ? '<ul class="lines"></ul><div class="talk"><input name="talk" maxlength="120" placeholder="할 말" aria-label="할 말" autocomplete="off"><button type="button" data-go="talk">보내기</button></div>'
       : `<label>이름<input name="who" maxlength="12" placeholder="무명" autocomplete="off" value="${esc(h.name())}"></label>`}

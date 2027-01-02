@@ -10,6 +10,8 @@ import { CMD_NAMES, SPARE_NAMES, josa } from './text';
 import type { BotLevel, Battle, Cmd, CorpsNo, Div, Level, LogItem, ModeId, Objective, Player, Province, Rules, Seat, Side, SideState, State, WorldMap } from './types';
 
 export const MAX_STACK = 3;
+/** 지형이 방어를 돕는 배율, 다 판 참호가 더하는 방어력, 다 파는 데 걸리는 시간 */
+export const TERRAIN_BONUS = { plain: 1, forest: 1.15, hill: 1.25, city: 1.35 }, DIG_BONUS = 0.45, DIG_HOURS = 72;
 const START_HOUR = 6;
 /** 저장 파일에 무한대를 쓸 수 없어서 쓰는 값 */
 const NEVER = 1e9;
@@ -43,8 +45,8 @@ export function atkPower(d: Div, p: Province, skill: number): number {
   return (d.ak ?? 1) * (d.men * 0.6 + d.guns * 1.3 + d.tanks * tank) * (0.3 + 0.7 * d.org / 100) * (d.supplied ? 1 : 0.55) * (0.85 + 0.3 * skill);
 }
 export function defPower(d: Div, p: Province, skill: number): number {
-  const ter = { plain: 1, forest: 1.15, hill: 1.25, city: 1.35 }[p.terrain];
-  return (d.dk ?? 1) * (d.men * 0.85 + d.guns * 1.1 + d.tanks * 1.1) * (0.3 + 0.7 * d.org / 100) * ter * (1 + d.dig * 0.45) * (d.supplied ? 1 : 0.6) * (0.85 + 0.3 * skill);
+  const ter = TERRAIN_BONUS[p.terrain];
+  return (d.dk ?? 1) * (d.men * 0.85 + d.guns * 1.1 + d.tanks * 1.1) * (0.3 + 0.7 * d.org / 100) * ter * (1 + d.dig * DIG_BONUS) * (d.supplied ? 1 : 0.6) * (0.85 + 0.3 * skill);
 }
 /** side가 이 지역을 칠 때 맞설 적의 방어력 */
 export const foeDefense = (S: State, M: WorldMap, prov: number, side: Side) =>
@@ -538,7 +540,7 @@ function recover(S: State, M: WorldMap) {
     const busy = isFighting(S, d);
     if (!d.supplied && d.outH > 12) { d.org = Math.max(0, d.org - 0.5); d.men = Math.max(3, d.men - 0.15); }
     else if (!busy) d.org = Math.min(100, d.org + (d.moveTo >= 0 ? 0.25 : 1.15) * ((S.rules?.nations[d.side].heal ?? 100) / 100));
-    if (!busy && d.moveTo < 0) d.dig = Math.min(1, d.dig + 1 / 72);
+    if (!busy && d.moveTo < 0) d.dig = Math.min(1, d.dig + 1 / DIG_HOURS);
   }
   for (const s of S.sides) if (S.hour >= s.airAt) { s.airAt = S.hour + 30; s.air = Math.min(airMax(S, S.sides.indexOf(s)), s.air + 1); }
 }

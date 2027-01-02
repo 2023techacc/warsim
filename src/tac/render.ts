@@ -22,7 +22,8 @@ export function paintGround(b: Battle): HTMLCanvasElement {
     for (let i = 0; i <= 10; i++) { const a = (i / 10) * 6.283, q = r * (0.75 + 0.25 * Math.sin(a * 3 + x)); g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * q * 1.3, y + Math.sin(a) * q); }
     g.fill();
   };
-  for (let i = 0; i < 260; i++) { g.globalAlpha = 0.28; g.fillStyle = pal[1 + (i & 1)]; blob(rand(s) * f.w, rand(s) * f.h, range(s, 30, 130)); }
+  const few = Math.min(1, (f.w * f.h) / 1.5e6); // 도감 그림처럼 작은 땅은 무늬도 적게
+  for (let i = 0; i < 260 * few; i++) { g.globalAlpha = 0.28; g.fillStyle = pal[1 + (i & 1)]; blob(rand(s) * f.w, rand(s) * f.h, range(s, 30, 130)); }
   g.globalAlpha = 1;
   for (const q of f.farms) {
     g.fillStyle = q.a < 0.5 ? '#b9a75f' : '#7f8f4a'; g.fillRect(q.x, q.y, q.w, q.h);
@@ -45,7 +46,7 @@ export function paintGround(b: Battle): HTMLCanvasElement {
   }
   const road = (w: number, col: string) => { g.strokeStyle = col; g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); f.road.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p.x, p.y)); g.stroke(); };
   if (!f.water) { road(58, '#857852'); road(50, '#b5a57a'); road(30, '#a8986d'); road(22, '#b5a57a'); }
-  for (let i = 0; i < 5200; i++) {
+  for (let i = 0; i < 5200 * few; i++) {
     const x = rand(s) * f.w, y = rand(s) * f.h;
     if (f.water && Math.abs(x - f.water.x - f.water.w / 2) < 430) continue;
     g.strokeStyle = rand(s) < 0.5 ? 'rgba(50,58,28,.35)' : 'rgba(225,220,160,.25)'; g.lineWidth = 1.2;
@@ -251,7 +252,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   // 나뭇잎: 내 머리 위는 비친다
   for (const k of f.blobs) if (k.kind === 'tree' && vis(k.x, k.y)) {
     const near = Math.hypot(k.x - p.x, k.y - p.y) < k.cr + 46;
-    g.globalAlpha = near ? 0.28 : spy ? 0.55 : 0.93;
+    g.globalAlpha = near ? 0.28 : spy && !b.drill ? 0.55 : 0.93;
     if (!near) { g.fillStyle = 'rgba(20,24,10,.3)'; g.beginPath(); g.arc(k.x + 9, k.y + 12, k.cr, 0, 7); g.fill(); }
     const dark = b.s.terrain === 'city';
     g.fillStyle = dark ? '#4c5335' : '#39512a'; g.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.257 + k.x; g.moveTo(k.x + 99, k.y); g.arc(k.x + Math.cos(a) * k.cr * 0.4, k.y + Math.sin(a) * k.cr * 0.4, k.cr * 0.62, 0, 7); } g.fill();

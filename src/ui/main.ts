@@ -13,6 +13,7 @@ import { editQuick, editRules, onlyView, settle, tidyQuick, tidyRules } from './
 import { editWorld } from './worldEdit';
 import { record, scoreBattle, scoreWar, type Mission } from '../sim/campaign';
 import { campView, current, dropCampWar, editCamp, loadCampWar, resultCard, saveCamp, saveCampWar } from './campaign';
+import { closeCodex, openCodex } from './codex';
 import { setupScreen, type Tab } from './setup';
 import { app, cx, storage, type Screen } from './shell';
 import { copyLink, warScreen, type WarScreen } from './war';
@@ -49,7 +50,7 @@ function leave(error = '') {
   setup();
 }
 function setup() {
-  war = null;
+  war = null; closeCodex();
   screen = setupScreen({
     cfg: () => (cx.ses?.multi ? cx.ses.cfg : mine()),
     pick: () => (cx.ses?.multi ? cx.ses.people.find((p) => p.id === cx.ses!.me)?.pick ?? form.pick : form.pick),
@@ -165,6 +166,7 @@ function go(what: string, arg?: string) {
   if (what === 'copy') { void copyLink(ses!.code).then((m) => screen?.toast(m)); return; }
   if (what === 'watch') { ses?.act({ t: 'watch' }); return; }
   if (what === 'leave') return leave();
+  if (what === 'codex') return openCodex();
   if (what === 'host') { void connect('host'); return; }
   if (what === 'join') { void connect('join', cleanCode(arg ?? '')); return; }
   if (what === 'load') {
@@ -240,6 +242,7 @@ steadyClock(() => { if (document.hidden && cx.ses?.multi) pump(1.2); });
 
 addEventListener('keydown', (e) => {
   if (cx.game || !war || war.modal() || e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
+  if (e.code === 'KeyH') { if (!e.repeat) openCodex('map'); return; }
   if (e.code === 'Space' || /^Digit[1-3]$/.test(e.code)) { e.preventDefault(); if (!e.repeat) war.key?.(e.code); }
 });
 addEventListener('pagehide', () => { save(); if (cx.ses?.multi) cx.ses.destroy(); }); // 바로 끊어야 남은 사람이 기다리지 않는다.
