@@ -141,3 +141,84 @@ test('바로 전투도 각자 자기 편을 짠다', async () => {
   expect(h.cfg.qrules!.sides[0].tickets - h.cfg.qrules!.sides[1].tickets).toBe(5); expect(h.cfg.qrules!.time).toBe(200);
   h.setCfg({ custom: false }); expect([h.cfg.share, h.cfg.qrules]).toEqual([false, null]);
 });
+
+// ───────── 관전 ─────────
+const spy = { side: 0, role: 'watch' as const, idx: 0 };
+function solo(kind: 'war' | 'quick', custom = true) {
+  const u = ui(), s = new Session('solo', 'me', '나', u);
+  s.cfg = { ...s.cfg, kind, custom, seed: 7 }; s.people = [{ id: 'me', name: '나', pick: { ...spy }, host: true }];
+  if (kind === 'war') s.startWar(); else s.startQuick();
+  return { s, u };
+}
+/** 전투가 벌어질 때까지 돌린다. */
+const tillFight = (s: S, all = [s]) => { for (let i = 0; i < 400 && !s.S!.battles.length; i++) { s.setSpeed(3); run(all, 0.3); } s.setSpeed(0); return s.S!.battles[0]; };
+
+test('커스텀 전쟁을 관전하면 자리 없이 봇끼리 싸우고, 전투를 골라 직접 볼 수 있다', () => {
+  const { s, u } = solo('war'), S = s.S!;
+  expect(S.players[0]).toMatchObject({ watch: true, side: -1, seat: -1, div: -1 });
+  expect(S.seats.some((x) => x.human)).toBe(false); expect([s.canWatch, s.idle]).toEqual([true, true]);
+  s.act({ t: 'prod', prod: [1, 1, 1] }); expect(S.sides[0].prod).not.toEqual([33, 33, 33]);
+  const x = tillFight(s), D = S.divs[x.def[0]], A = S.divs[x.atk[0]], org = [A.org, D.org];
+  s.act({ t: 'watch', prov: x.prov, side: 1 - x.atkSide }); if (!S.battles.some((b) => b.prov === x.prov && b.atkSide !== x.atkSide)) expect(s.b).toBeNull();
+  s.act({ t: 'watch', prov: x.prov, side: x.atkSide });
+  expect(u.battle).toHaveBeenCalledOnce(); expect(s.hu).toBe(-1); expect(s.b!.humans).toEqual([]);
+  s.paused = false; s.pace = 4; const h = S.hour;
+  run([s], 120);
+  expect(s.b).toBeNull(); expect(S.hour).toBe(h);
+  expect(u.battleOver).toHaveBeenCalledOnce(); expect(u.battleOver.mock.calls[0][0].quit).toBe(false);
+  expect([A.org, D.org]).not.toEqual(org); expect(s.pace).toBe(4); // 결과가 전쟁에 반영된다
+}, 60000);
+test('관전하다 나가면 그 전투는 없던 일이 되고, 봇의 자리를 맡거나 다시 관전할 수 있다', () => {
+  const { s, u } = solo('war'), S = s.S!, x = tillFight(s);
+  s.act({ t: 'watch', prov: x.prov, side: x.atkSide }); s.paused = false; run([s], 3);
+  const before = JSON.stringify(S.divs); s.act({ t: 'quit' });
+  expect([s.b, s.live]).toEqual([null, null]); expect(JSON.stringify(S.divs)).toBe(before); expect(u.battleOver.mock.calls[0][0].quit).toBe(true);
+  s.act({ t: 'seat', side: 1, role: 'S', idx: 0 });
+  expect(S.players[0].watch).toBeUndefined(); expect([S.players[0].side, s.idle]).toEqual([1, false]);
+  s.act({ t: 'watch', prov: x.prov, side: x.atkSide }); expect(s.b).toBeNull(); // 자리에 앉은 채로는 못 본다
+  s.act({ t: 'seat', ...spy }); expect(S.players[0].watch).toBe(true); expect(S.seats.some((q) => q.human)).toBe(false);
+  const T = JSON.parse(JSON.stringify(S)), r = new Session('solo', 'me', '나', ui()); r.resume(T); expect([r.canWatch, r.idle]).toEqual([true, true]); // 저장했다 이어 해도 관전
+});
+test('보통 전쟁에서는 관전으로 바꿀 수 없다', () => {
+  const u = ui(), s = new Session('solo', 'me', '나', u); s.people = [{ id: 'me', name: '나', pick: { side: 0, role: 'S', idx: 0 }, host: true }]; s.startWar();
+  s.act({ t: 'seat', ...spy }); expect(s.S!.players[0].watch).toBeUndefined(); expect(s.canWatch).toBe(false);
+});
+test('바로 전투를 관전하면 봇끼리 끝까지 싸운다', () => {
+  const { s, u } = solo('quick'); expect(s.b!.humans).toEqual([]); s.paused = false; s.pace = 4; run([s], 150);
+  expect(u.battleOver).toHaveBeenCalledOnce(); expect(u.battleOver.mock.calls[0][0].quit).toBe(false); expect(s.started).toBe(false);
+}, 60000);
+test('손님은 방장의 전투를 관전하고, 나가도 전투는 계속된다', async () => {
+  const { h, g, gu, hu } = await room();
+  h.setCfg({ kind: 'quick', tac: 'control' }); g.pick({ ...spy });
+  expect(h.people[1].pick.role).toBe('watch');
+  h.startQuick();
+  expect(h.b!.humans.map((x) => x.pid)).toEqual(['h']);
+  run([h, g], 8);
+  expect(gu.battle).toHaveBeenCalledOnce(); expect(g.hu).toBe(-1); expect(g.b!.humans.length).toBe(1);
+  const off = h.b!.units.filter((a, i) => a.alive && Math.hypot(a.x - g.b!.units[i].x, a.y - g.b!.units[i].y) > 30).length; expect(off).toBeLessThan(3);
+  g.input({ ...IDLE, mx: 1, fire: true }); g.act({ t: 'cls', cls: 'mg' }); run([h, g], 1); expect(h.b!.humans.length).toBe(1);
+  g.act({ t: 'quit' }); expect(gu.battleOver).toHaveBeenCalledOnce(); expect(g.b).toBeNull(); expect(h.b!.over).toBeNull(); expect(hu.battleOver).not.toHaveBeenCalled();
+  g.act({ t: 'watch' }); run([h, g], 0.5); expect(gu.battle).toHaveBeenCalledTimes(2); // 대기실에서 다시 볼 수 있다
+  h.act({ t: 'quit' }); run([h, g], 0.5); expect(gu.battleOver).toHaveBeenCalledTimes(2); expect([h.b, h.started, g.b]).toEqual([null, false, null]);
+});
+test('함께 하는 전쟁의 관전자: 명령은 못 내리고, 자리를 맡으면 모두에게 알린다', async () => {
+  const { h, g, hu } = await room(); h.pick({ side: 0, role: 'D', idx: 0 }); g.pick({ ...spy }); h.startWar(); run([h, g], 0.5);
+  expect(g.meP).toMatchObject({ watch: true, side: -1 }); expect([h.canWatch, g.canWatch, g.idle]).toEqual([true, true, false]);
+  const was = JSON.stringify(h.S!.sides); g.act({ t: 'prod', prod: [90, 5, 5] }); expect(JSON.stringify(h.S!.sides)).toBe(was);
+  const x = tillFight(h, [h, g]); g.act({ t: 'watch', prov: x.prov, side: x.atkSide }); expect(h.b).toBeNull(); // 싸우는 사람이 있으면 골라 볼 수 없다
+  wires[0].cut(); expect(h.S!.players.length).toBe(1);
+  const g2 = new Session('guest', 'g', '손님', ui()); await g2.join('ABC234'); run([h, g2], 0.5); expect(g2.meP?.watch).toBe(true); // 끊겼다 돌아와도 관전
+  g2.act({ t: 'seat', side: 1, role: 'S', idx: 0 }); run([h, g2], 0.5); expect(g2.meP?.watch).toBeUndefined(); expect(g2.meP?.side).toBe(1);
+  expect(hu.toast.mock.calls.some(([m]) => String(m).includes('관전하던 손님'))).toBe(true);
+}, 60000);
+test('모두 관전하는 방에서는 전투를 골라 함께 보고, 마지막 사람이 나가면 접는다', async () => {
+  const { h, g, gu } = await room(); h.pick({ ...spy }); g.pick({ ...spy }); h.startWar(); run([h, g], 0.5);
+  const x = tillFight(h, [h, g]); run([h, g], 0.5);
+  g.act({ t: 'watch', prov: x.prov, side: x.atkSide }); run([h, g], 1); expect(gu.battle).toHaveBeenCalledOnce(); expect(g.live).toBeTruthy();
+  h.act({ t: 'watch' }); g.act({ t: 'quit' }); expect(h.b).toBeTruthy(); h.act({ t: 'quit' }); expect(h.b).toBeNull(); run([h, g], 0.5); expect(g.live).toBeNull();
+}, 60000);
+test('각자 짜기에서 관전자는 나라를 고칠 수 없다', async () => {
+  const { mayNation } = await import('../src/ui/rulesEdit'), { newCfg } = await import('../src/ui/session');
+  const c = { ...newCfg(), custom: true, share: true }, people = [{ id: 'h', name: '', pick: { side: 0, role: 'S' as const, idx: 0 }, host: true }, { id: 'g', name: '', pick: { ...spy, side: 1 }, host: false }];
+  expect([mayNation(c, people, 'g', 1), mayNation(c, people, 'h', 1), mayNation(c, people, 'h', 0)]).toEqual([false, true, true]);
+});

@@ -18,13 +18,14 @@ import { askWorker } from './thinker';
 import { WarLesson } from './lesson';
 import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 
-export type Role = 'soldier' | Level;
+/** watch는 관전 */
+export type Role = 'soldier' | Level | 'watch';
 export interface Pick { side: number; role: Role; idx: number }
 export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; /** 상대 봇과 우리 편 봇의 난이도 */ level: BotLevel; ally: BotLevel; /** 세부 설정과 직접 구성을 쓰는지 */ custom: boolean; /** 방에서 각자 자기 나라의 세부 설정을 짜는지. 아니면 방장만 */ share: boolean; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
-  | { t: 'fight' } | { t: 'op'; op: Op; prov: number } | { t: 'defend' } | { t: 'join' } | { t: 'quit' }
+  | { t: 'fight' } | { t: 'op'; op: Op; prov: number } | { t: 'defend' } | { t: 'join' } | /** 전투 관전. 진행 중인 전투가 없으면 prov에서 side가 벌인 전투를 봇끼리 싸우게 하고 본다. */ { t: 'watch'; prov?: number; side?: number } | { t: 'quit' }
   | { t: 'cls'; cls: Cls } | { t: 'squad'; order: SquadOrder } | { t: 'chat'; text: string };
 /** 전투가 벌어지는 동안 밖에 있는 사람에게 보여 줄 요약 */
 export interface Live { place: string; kind: TacKind; prov: number; nations: [number, number]; names: string[] }
@@ -40,8 +41,8 @@ export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'contin
 function cleanPick(x: unknown, cfg: Cfg): Pick {
   const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeWith(cfg.mode, cfg.world).nations.length;
   const int = (v: unknown, hi: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < hi ? v as number : 0);
-  const side = int(o.side, N), role: Role = (['S', 'C', 'D', 'soldier'] as const).find((r) => r === o.role) ?? 'soldier';
-  return { side, role, idx: int(o.idx, role === 'S' ? 1 : role === 'C' ? 2 : cfg.kind === 'quick' ? 1 : divCount(cfg.mode, cfg.rules, side, cfg.world)) };
+  const side = int(o.side, N), role: Role = (['S', 'C', 'D', 'soldier', 'watch'] as const).find((r) => r === o.role) ?? 'soldier';
+  return { side, role, idx: int(o.idx, role === 'S' || role === 'watch' ? 1 : role === 'C' ? 2 : cfg.kind === 'quick' ? 1 : divCount(cfg.mode, cfg.rules, side, cfg.world)) };
 }
 
 /**
@@ -60,12 +61,17 @@ export class Session {
   /** 캠페인 전투 임무 */ quest: Mission | null = null; /** 임무가 끝났을 때 보여 줄 결과 */ result = '';
   /** 여럿이 할 때 시작 전에 병과를 고를 시간 */ wait = 0;
   private inp: Input = { ...IDLE }; private inT = 0;
+  /** 내가 지금 전투를 관전하는 중인지(방장과 혼자 하기), 혼자 관전할 때의 배속 */ private eye = false; pace = 1;
 
   constructor(public role: 'solo' | 'host' | 'guest', public me: string, public name: string, private ui: Ui) {}
   get multi() { return this.role !== 'solo'; }
   get meP(): Player | undefined { return this.S ? playerOf(this.S, this.me) : undefined; }
   get mission(): Mission | undefined { return this.S ? missionOf(this.S.camp) : this.quest ?? undefined; }
   get boss() { return this.role !== 'guest'; }
+  /** 이 전쟁에서 관전으로 바꿀 수 있는지: 커스텀과 친구와 하기 */
+  get canWatch() { return !!this.S && !this.S.camp && !this.lesson && (this.multi || !!this.S.open); }
+  /** 자리에 앉은 사람이 없어서 관전자가 전투를 골라 볼 수 있는지 */
+  get idle() { return !!this.S && !this.S.players.some((p) => p.seat >= 0 || p.div >= 0); }
 
   // ───────── 시작 ─────────
   resume(S: State) {
@@ -77,6 +83,7 @@ export class Session {
   startWar(): boolean {
     const M = makeMap(this.cfg.seed, this.cfg.shape, this.cfg.world), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level, this.cfg.rules, this.cfg.ally);
     S.rng = (Math.random() * 1e9) | 0; // 같은 지도로 다시 해도 다르게 흘러간다.
+    if (this.cfg.custom && !this.multi) S.open = true;
     this.S = S; this.M = M; this.started = true; this.speed = 0; this.logSent = 0;
     for (const q of this.people) this.seatNew(q);
     this.ui.war(); this.castRoom(); this.castWar(true);
@@ -85,14 +92,16 @@ export class Session {
   private seatNew(q: Person) {
     const S = this.S!, p = newPlayer(q.id, q.name, q.pick.side);
     S.players.push(p);
+    if (q.pick.role === 'watch') { p.side = -1; p.watch = true; return; }
     if (!takeSeat(S, p, q.pick.role, q.pick.idx, q.pick.side)) takeSeat(S, p, 'soldier', 0, q.pick.side);
   }
   startQuick() {
     const c = this.cfg;
     this.started = true;
-    const lv = (i: number) => (this.people.some((q) => q.pick.side === i) ? c.ally : c.level);
+    const play = this.people.filter((q) => q.pick.role !== 'watch'), lv = (i: number) => (play.some((q) => q.pick.side === i) ? c.ally : c.level);
     this.begin(withQuick(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0, [lv(0), lv(1)]), c.qrules));
-    for (const q of this.people) this.enter(q.id);
+    if (!play.length) this.wait = 0;
+    for (const q of this.people) if (q.pick.role === 'watch') this.look(q.id); else this.enter(q.id);
     this.castRoom();
   }
   startMission(m: Mission, c: Camp) {
@@ -151,7 +160,7 @@ export class Session {
           this.gone.delete(id);
           this.S.players.push(old.p);
           const merit = old.p.merit;
-          if (!takeSeat(this.S, old.p, old.role, old.idx)) takeSeat(this.S, old.p, 'soldier', 0);
+          if (old.role !== 'watch' && !takeSeat(this.S, old.p, old.role, old.idx)) takeSeat(this.S, old.p, 'soldier', 0);
           old.p.merit = merit;
         }
         this.castRoom();
@@ -176,17 +185,18 @@ export class Session {
     const S = this.S, p = S && playerOf(S, id);
     if (S && p) {
       const lv = playerLevel(S, p), idx = lv === 'soldier' ? Math.max(0, (S.divs[p.div]?.num ?? 1) - 1) : S.seats[p.seat].idx;
-      this.gone.set(id, { p, role: lv, idx });
+      this.gone.set(id, { p, role: p.watch ? 'watch' : lv, idx });
       leaveSeat(S, p);
       S.players = S.players.filter((x) => x !== p);
     }
-    this.ui.toast(`${this.nameOf(id)} 님이 나갔습니다. 자리는 봇이 맡습니다.`);
+    this.vacate();
+    this.ui.toast(`${this.nameOf(id)} 님이 나갔습니다.${p?.watch || !p ? '' : ' 자리는 봇이 맡습니다.'}`);
     this.people = this.people.filter((q) => q.id !== id);
     this.castRoom(); this.ui.dirty();
   }
   /** 지휘관 자리는 한 사람만. 이미 누가 골랐으면 null */
   private freePick(id: string, k: Pick): Pick | null {
-    if (this.cfg.kind === 'quick' || k.role === 'soldier') return k;
+    if (this.cfg.kind === 'quick' || k.role === 'soldier' || k.role === 'watch') return k;
     return this.people.some((p) => p.id !== id && p.pick.side === k.side && p.pick.role === k.role && p.pick.idx === k.idx) ? null : k;
   }
   pick(k: Pick) {
@@ -293,6 +303,7 @@ export class Session {
     if (a.t === 'quit') {
       const b = this.b;
       if (!b || b.over) return ok();
+      if (!b.humans.some((h) => h.pid === id && !h.quit)) { this.unlook(id); return ok(); }
       b.leave(id);
       this.live!.names = b.humans.filter((h) => !h.quit).map((h) => h.name);
       if (b.over) return ok(); // 마지막 사람이 떠났으면 closeBattle이 모두에게 알린다.
@@ -301,16 +312,28 @@ export class Session {
       return ok();
     }
     if (a.t === 'join') return this.enter(id);
+    if (a.t === 'watch') return this.look(id, a.prov, a.side);
     const S = this.S, M = this.M;
     if (!S || !M) return no('');
     let p = playerOf(S, id);
     if (a.t === 'seat') {
       const k = { side: a.side, role: a.role, idx: a.idx };
+      if (k.role === 'watch') {
+        if (!this.canWatch) return no('이 전쟁에서는 관전할 수 없습니다.');
+        if (this.b?.humans.some((h) => h.pid === id && !h.quit)) return no('전투가 끝난 뒤에 바꿀 수 있습니다.');
+        if (p?.watch) return ok();
+        if (!p) { p = newPlayer(id, this.nameOf(id), 0); S.players.push(p); }
+        leaveSeat(S, p); p.side = -1; p.offer = null; p.watch = true;
+        this.tellAll(`${p.name} 님이 관전을 시작했습니다.`);
+        return ok();
+      }
       if (!['S', 'C', 'D', 'soldier'].includes(k.role) || !Number.isInteger(k.side) || !Number.isInteger(k.idx)) return no('없는 자리입니다.');
       if (!p) { p = newPlayer(id, this.nameOf(id), 0); S.players.push(p); }
       const rank = p.rank;
-      if (!takeSeat(S, p, k.role, k.idx, k.side)) { if (p.seat < 0 && p.div < 0) S.players = S.players.filter((x) => x !== p); return no('그 자리에는 앉을 수 없습니다.'); }
+      if (!takeSeat(S, p, k.role as 'soldier' | Level, k.idx, k.side)) { if (p.seat < 0 && p.div < 0) S.players = S.players.filter((x) => x !== p); return no('그 자리에는 앉을 수 없습니다.'); }
       if (k.role === 'soldier') p.merit = [0, 15, 40, 75, 120, 170][rank];
+      // 다 보고 있던 사람이 자리에 앉으면 모두가 알아야 한다.
+      if (p.watch) { delete p.watch; this.tellAll(`관전하던 ${p.name} 님이 ${S.names[p.side].short}에서 자리를 맡았습니다.`); }
       return ok();
     }
     if (!p) return no('먼저 자리를 고르십시오.');
@@ -351,12 +374,15 @@ export class Session {
   }
   private say(from: string, t: string) { this.chat.push({ from, text: t }); if (this.chat.length > 50) this.chat.shift(); this.ui.toast(`${from}: ${t}`); this.ui.dirty(); }
 
+  private tellAll(m: string) { if (this.multi) { this.ui.toast(m); this.cast({ k: 'toast', m }); } }
+
   /** 다음 프레임에 바로 모두에게 알린다. */
   private poke() { this.warT = 0; this.sent = -1; }
 
   // ───────── 전투 ─────────
   private begin(t: TacSetup, b = new Battle(t)) {
     if (this.role === 'host') b.drain();
+    this.eye = false; this.pace = 1;
     this.b = b; this.setup = t; this.hunt = false; this.paused = !this.multi; this.wait = this.multi ? 6 : 0; this.snapT = 0;
     if (!this.multi) this.speed = 0;
     this.live = { place: t.place, kind: t.kind, prov: t.prov, nations: [t.sides[0].nation, t.sides[1].nation], names: [] };
@@ -374,6 +400,36 @@ export class Session {
     this.live!.names = b.humans.filter((h) => !h.quit).map((h) => h.name);
     if (id === this.me) { this.hu = hu; this.ui.battle(b, t); } else { this.watch.add(id); this.links.get(id)?.send({ k: 'battle', setup: t, field: b.f, hu }); }
     return ok();
+  }
+  /** 전투를 관전한다. 싸우는 사람이 아무도 없는 전쟁이면 봇끼리의 전투를 골라 볼 수 있고, 그 결과가 전쟁에 그대로 반영된다. */
+  private look(id: string, prov = -1, by = -1): Result {
+    const S = this.S, M = this.M, p = S ? playerOf(S, id) : undefined;
+    if (S && (!this.canWatch || (p && (p.seat >= 0 || p.div >= 0)))) return no('관전으로 바꾼 뒤에 볼 수 있습니다.');
+    if (!this.b && S && M) {
+      if (!this.idle) return no('지금은 진행 중인 전투가 없습니다.');
+      const x = S.winner === null ? S.battles.find((q) => q.prov === prov && q.atkSide === by) : undefined;
+      if (!x) return no('이미 끝난 전투입니다.');
+      this.begin(battleSetup(S, M, x)); this.wait = 0;
+    }
+    const b = this.b, t = this.setup;
+    if (!b || !t || b.over) return no('진행 중인 전투가 없습니다.');
+    if (b.humans.some((h) => h.pid === id && !h.quit)) return ok();
+    if (id === this.me) { this.eye = true; this.hu = -1; this.ui.battle(b, t); } else { this.watch.add(id); this.links.get(id)?.send({ k: 'battle', setup: t, field: b.f, hu: -1 }); }
+    return ok();
+  }
+  private unlook(id: string) {
+    const r: TacResult = { winner: 0, quit: true, losses: [...this.b!.losses], humans: [] }, mine = id === this.me && this.eye;
+    if (mine) this.eye = false; else if (!this.watch.delete(id)) return;
+    this.vacate();
+    if (mine) this.ui.battleOver(r, null); else this.links.get(id)?.send({ k: 'over', r, rep: null });
+  }
+  /** 싸우는 사람도 보는 사람도 없는 전투는 없던 일로 하고, 전쟁의 계산에 맡긴다. */
+  private vacate() {
+    const b = this.b;
+    if (!b || b.over || this.eye || this.watch.size || b.humans.some((h) => !h.quit)) return;
+    this.b = null; this.setup = null; this.live = null;
+    if (!this.S) { this.started = false; this.castRoom(); }
+    this.poke(); this.ui.dirty();
   }
   private feed(id: string, i: Input) {
     const h = this.b?.humans.find((x) => x.pid === id && !x.quit);
@@ -393,7 +449,8 @@ export class Session {
       for (const id of this.watch) { this.links.get(id)?.send({ k: 'snap', s }); this.links.get(id)?.send({ k: 'over', r, rep: reps.get(id) ?? null }); }
     }
     this.watch.clear();
-    if (b.humans.some((h) => h.pid === this.me)) this.ui.battleOver(r, reps.get(this.me) ?? null);
+    const saw = this.eye; this.eye = false;
+    if (saw || b.humans.some((h) => h.pid === this.me)) this.ui.battleOver(r, reps.get(this.me) ?? null);
     if (!this.S) { this.started = false; this.castRoom(); }
     this.castWar(); this.ui.dirty();
   }
@@ -411,15 +468,15 @@ export class Session {
     if (this.role === 'guest') {
       if (!this.b) return;
       this.mirror?.advance(dt, this.inp);
-      if ((this.inT -= dt) <= 0) { this.inT = 1 / 30; this.up!.send({ k: 'in', i: this.inp }); this.inp = { ...this.inp, reload: false, special: false, strike: false, shell: false }; }
+      if (this.hu >= 0 && (this.inT -= dt) <= 0) { this.inT = 1 / 30; this.up!.send({ k: 'in', i: this.inp }); this.inp = { ...this.inp, reload: false, special: false, strike: false, shell: false }; }
       return;
     }
     if (this.b) {
       if (this.wait > 0) this.wait -= dt;
-      else if (!this.paused || this.multi) { const n = Math.max(1, Math.ceil(dt / 0.012)); for (let i = 0; i < n && !this.b.over; i++) { this.b.update(dt / n); this.drill?.update(dt / n); } }
+      else if (!this.paused || this.multi) { const d = dt * (this.multi ? 1 : this.pace), n = Math.max(1, Math.ceil(d / 0.012)); for (let i = 0; i < n && !this.b.over; i++) { this.b.update(d / n); this.drill?.update(dt / n); } }
       if (this.b.over) { this.closeBattle(); return; }
       if (this.watch.size && (this.snapT -= dt) <= 0) { this.snapT = 0.05; const s = { k: 'snap', s: takeSnap(this.b) }; for (const id of this.watch) this.links.get(id)?.send(s); }
-      if (this.multi && !this.b.humans.some((h) => h.pid === this.me && !h.quit)) this.b.events.length = 0;
+      if (this.multi && !this.eye && !this.b.humans.some((h) => h.pid === this.me && !h.quit)) this.b.events.length = 0;
     } else if (this.S && this.S.winner === null) {
       const r = this.hunt ? 30 : RATE[this.speed];
       if (r) {

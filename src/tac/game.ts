@@ -16,6 +16,18 @@ const WIN: Record<string, [string, string, string, string]> = { // 공격 승, �
 };
 export interface GameView { frame(dt: number): void; over(r: TacResult, /** 캠페인 결과 */ note?: string): void; say(m: string): void; destroy(): void; battle: Battle }
 
+/** 거점이나 보급 차량의 형편 */
+export function zoneChips(b: Battle): string {
+  const s = b.s;
+  if (s.kind === 'ambush') return `<span class="on">차량 파괴 ${b.trucks[0]}/3</span><span>통과 ${b.trucks[1]}/3</span>`;
+  const wall = s.kind === 'siege' && !b.breached && b.zone > 0;
+  return b.f.zones.map((z, i) => {
+    const on = s.kind === 'control' || i === b.zone, pct = on && z.prog > 0 ? ` ${Math.round(z.prog * 100)}%` : '';
+    return `<span class="${z.owner === -1 ? '' : `n${s.sides[z.owner].nation}`}${on && s.kind !== 'control' ? ' on' : ''}">${i === b.zone && wall ? '성문 부수기' : z.name + pct}</span>`;
+  }).join('');
+}
+export const clockText = (b: Battle) => { const t = Math.max(0, Math.ceil(b.time)); return b.time > 0 ? `${(t / 60) | 0}:${String(t % 60).padStart(2, '0')}` : b.s.kind === 'control' ? '0:00' : '연장전'; };
+
 /** 전투 화면. 시뮬레이션은 Session이 돌리고, 여기서는 입력을 모으고 그리기만 한다. */
 export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSetup, close: (to?: string) => void): GameView {
   const ground = paintGround(b), hu = ses.hu, multi = ses.multi;
@@ -242,23 +254,15 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     }
     if ((hudT -= dt) <= 0) { hudT = 0.1; hud(); }
   };
-  const chips = () => {
-    if (s.kind === 'ambush') return `<span class="on">차량 파괴 ${b.trucks[0]}/3</span><span>통과 ${b.trucks[1]}/3</span>`;
-    const wall = s.kind === 'siege' && !b.breached && b.zone > 0;
-    return b.f.zones.map((z, i) => {
-      const on = s.kind === 'control' || i === b.zone, pct = on && z.prog > 0 ? ` ${Math.round(z.prog * 100)}%` : '';
-      return `<span class="${z.owner === -1 ? '' : `n${s.sides[z.owner].nation}`}${on && s.kind !== 'control' ? ' on' : ''}">${i === b.zone && wall ? '성문 부수기' : z.name + pct}</span>`;
-    }).join('');
-  };
   const hud = () => {
     if (drill) {
       const q = drill.step, h = `<b>${Math.min(drill.total, Math.max(0, drill.i) + 1)}/${drill.total} ${q.title}</b><span>${touch ? q.touch : q.pc}</span>`, c = $('.tac-coach');
       if (c.innerHTML !== h) c.innerHTML = h;
     }
-    const h = hum(), p = body(), gn = GUNS[p.cls], t = Math.max(0, Math.ceil(b.time));
+    const h = hum(), p = body(), gn = GUNS[p.cls];
     tks[0].textContent = String(b.left(0)); tks[1].textContent = String(b.left(1));
-    $('time').textContent = b.time > 0 ? `${(t / 60) | 0}:${String(t % 60).padStart(2, '0')}` : s.kind === 'control' ? '0:00' : '연장전';
-    const z = chips(), zs = $('.zs'); if (zs.innerHTML !== z) zs.innerHTML = z;
+    $('time').textContent = clockText(b);
+    const z = zoneChips(b), zs = $('.zs'); if (zs.innerHTML !== z) zs.innerHTML = z;
     $('.hp i').style.width = `${Math.max(0, p.alive ? p.hp : 0)}%`;
     $('.gun strong').textContent = gn.name;
     $('.ammo').textContent = p.reload > 0 ? '장전 중' : `${p.mag} / ${gn.mag}`;

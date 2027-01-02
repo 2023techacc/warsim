@@ -75,7 +75,7 @@ export interface Player {
   id: string; name: string; side: Side; seat: number; // -1이면 병사
   /** 병사와 사단장의 사단. 없으면 -1 */ div: number; merit: number; trust: number; rank: number;
   kills: number; deaths: number; battles: number; wins: number;
-  raidAt: number; battleAt: number; offer: Level | null; judgedAt: number;
+  raidAt: number; battleAt: number; offer: Level | null; judgedAt: number; /** 관전하는 사람. 나라도 자리도 없다(side는 -1). */ watch?: true;
 }
 /** 사단 하나의 대대 수 */
 export interface Tpl { inf: number; arm: number; art: number }
@@ -105,7 +105,7 @@ export interface Rules {
 /** 캠페인 지도 임무의 목표. take는 모두 점령, hold는 기한까지 지키기, link는 갇힌 사단까지 보급 잇기, cut은 적 보급을 하루 동안 끊거나 빼앗기 */
 export interface Goal { t: 'take' | 'hold' | 'link' | 'cut'; provs: number[]; /** 구할 사단 */ divs?: number[]; /** 기한(시각) */ by: number; /** 지킬 곳을 빼앗긴 시각 */ lost?: number; /** 무너진 우리 사단 수 */ fell: number }
 export interface State {
-  pacts?: Pact[]; pactId?: number; goal?: Goal; /** 캠페인 임무 이름 */ camp?: string;
+  pacts?: Pact[]; pactId?: number; /** 혼자 하는 전쟁에서 관전으로 바꿀 수 있는지 */ open?: true; goal?: Goal; /** 캠페인 임무 이름 */ camp?: string;
   v: 2; /** 상대 봇의 난이도 */ level: BotLevel; /** 사람이 있는 편 봇의 난이도. 없으면 보통 */ ally?: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
   /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules; /** 직접 짠 나라 구성 */ world?: World;
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;

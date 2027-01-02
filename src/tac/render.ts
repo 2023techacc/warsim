@@ -133,9 +133,12 @@ function goal(b: Battle, h: Human, p: Unit): Pos {
   if (b.s.kind === 'siege' && b.f.gate && !b.breached && b.zone > 0 && h.side === b.s.attacker) return b.f.gate;
   return b.cur;
 }
-export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasElement, cam: Cam, W: number, H: number, dpr: number, aim: Pos | null, hu: number, lob: Pos | null = null) {
-  const f = b.f, h = b.humans[hu], p = b.body(hu), nat = [b.s.sides[0].nation, b.s.sides[1].nation];
+const GHOST = { side: 0, rank: 0, order: { k: 'auto' }, hit: 0 } as unknown as Human;
+export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasElement, cam: Cam, W: number, H: number, dpr: number, aim: Pos | null, hu: number, lob: Pos | null = null, /** 관전(hu가 -1)에서 따라가는 병사 */ pin: Unit | null = null) {
+  const spy = hu < 0, f = b.f, h = spy ? GHOST : b.humans[hu], p = spy ? pin ?? { ...b.units[0], x: cam.x, y: cam.y, alive: false } : b.body(hu), nat = [b.s.sides[0].nation, b.s.sides[1].nation];
   if (!h || !p) return;
+  /** 관전자는 양쪽을 다 본다. */
+  const sees = (o: { side: TSide; seen: [number, number] }) => spy || o.side === me || o.seen[me] > b.t;
   const me = h.side, control = b.s.kind === 'control', ambush = b.s.kind === 'ambush';
   /** 주인 없는 거점은 회색 */
   const own = (pal: string[], o: TSide | -1) => (o < 0 ? '#b9b39a' : pal[nat[o]]);
@@ -196,8 +199,8 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
     g.fillStyle = '#6e6a5e'; g.beginPath(); for (let i = 0; i < 7; i++) { const a = i * 0.9 + k.x; g.lineTo(k.x + Math.cos(a) * k.r, k.y + Math.sin(a) * k.r * 0.9); } g.fill();
     g.fillStyle = '#949080'; g.beginPath(); for (let i = 0; i < 6; i++) { const a = i * 1.047 + k.y; g.lineTo(k.x - 3 + Math.cos(a) * k.r * 0.6, k.y - 4 + Math.sin(a) * k.r * 0.5); } g.fill();
   }
-  for (const k of b.tanks) if (k.hp > 0 && !k.out && vis(k.x, k.y) && (k.side === me || k.seen[me] > b.t)) { if (k.truck) truck(g, k, nat[k.side], false); else tank(g, k, nat[k.side], false); }
-  for (const u of b.units) if (u.alive && vis(u.x, u.y) && (u.side === me || u.seen[me] > b.t)) soldier(g, u, b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side], u === p, u.side === me && u.squad === p.squad && u.hu < 0, b.t);
+  for (const k of b.tanks) if (k.hp > 0 && !k.out && vis(k.x, k.y) && sees(k)) { if (k.truck) truck(g, k, nat[k.side], false); else tank(g, k, nat[k.side], false); }
+  for (const u of b.units) if (u.alive && vis(u.x, u.y) && sees(u)) soldier(g, u, b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side], u === p, !spy && u.side === me && u.squad === p.squad && u.hu < 0, b.t);
   for (const q of f.walls) {
     if (!q.tall || !vis(q.x, q.y) && !vis(q.x + q.w, q.y + q.h)) continue;
     g.fillStyle = 'rgba(20,18,10,.28)'; g.fillRect(q.x + 5, q.y + 7, q.w, q.h);
@@ -217,7 +220,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
     if (n.lob) {
       // 떨어질 자리는 우리 것이면 내내, 적 것이면 떨어지기 직전에 보인다.
       const k = Math.min(1, n.t / n.dur), up = Math.sin(k * Math.PI) * 150, c = n.side === me ? '#ffd23e' : '#ff5a36';
-      if (vis(n.tx, n.ty) && (n.side === me || n.dur - n.t < 1.3)) { g.strokeStyle = c; g.lineWidth = 2.5; g.setLineDash([7, 6]); g.beginPath(); g.arc(n.tx, n.ty, 68 - 34 * k, 0, 7); g.stroke(); g.setLineDash([]); }
+      if (vis(n.tx, n.ty) && (spy || n.side === me || n.dur - n.t < 1.3)) { g.strokeStyle = c; g.lineWidth = 2.5; g.setLineDash([7, 6]); g.beginPath(); g.arc(n.tx, n.ty, 68 - 34 * k, 0, 7); g.stroke(); g.setLineDash([]); }
       if (vis(n.x, n.y)) { g.fillStyle = 'rgba(20,18,10,.35)'; g.beginPath(); g.ellipse(n.x + 3, n.y + 4, 5, 3.5, 0, 0, 7); g.fill(); g.fillStyle = '#262a1c'; g.beginPath(); g.ellipse(n.x, n.y - up, 4 + up / 50, 6 + up / 40, 0, 0, 7); g.fill(); }
       continue;
     }
@@ -248,7 +251,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   // 나뭇잎: 내 머리 위는 비친다
   for (const k of f.blobs) if (k.kind === 'tree' && vis(k.x, k.y)) {
     const near = Math.hypot(k.x - p.x, k.y - p.y) < k.cr + 46;
-    g.globalAlpha = near ? 0.28 : 0.93;
+    g.globalAlpha = near ? 0.28 : spy ? 0.55 : 0.93;
     if (!near) { g.fillStyle = 'rgba(20,24,10,.3)'; g.beginPath(); g.arc(k.x + 9, k.y + 12, k.cr, 0, 7); g.fill(); }
     const dark = b.s.terrain === 'city';
     g.fillStyle = dark ? '#4c5335' : '#39512a'; g.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.257 + k.x; g.moveTo(k.x + 99, k.y); g.arc(k.x + Math.cos(a) * k.cr * 0.4, k.y + Math.sin(a) * k.cr * 0.4, k.cr * 0.62, 0, 7); } g.fill();
@@ -269,13 +272,15 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
 
   // 함께 싸우는 사람의 이름
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = `700 ${13 / cam.z}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`; g.lineJoin = 'round';
-  for (const o of b.humans) { const u = b.units[o.unit]; if (o.quit || o === h || o.side !== me || !u?.alive || !vis(u.x, u.y)) continue; g.lineWidth = 4 / cam.z; g.strokeStyle = '#20231a'; g.strokeText(o.name, u.x, u.y - 20); g.fillStyle = '#ffe48a'; g.fillText(o.name, u.x, u.y - 20); }
+  for (const o of b.humans) { const u = b.units[o.unit]; if (o.quit || o === h || (!spy && o.side !== me) || !u?.alive || !vis(u.x, u.y)) continue; g.lineWidth = 4 / cam.z; g.strokeStyle = '#20231a'; g.strokeText(o.name, u.x, u.y - 20); g.fillStyle = '#ffe48a'; g.fillText(o.name, u.x, u.y - 20); }
 
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (b.s.night) {
+  if (b.s.night && spy) { g.fillStyle = 'rgba(12,18,40,.34)'; g.fillRect(0, 0, W, H); }
+  else if (b.s.night) {
     const cx = p.x * cam.z + ox, cy = p.y * cam.z + oy, r = 360 * cam.z, q = g.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
     q.addColorStop(0, 'rgba(12,18,40,.28)'); q.addColorStop(1, 'rgba(10,14,32,.74)'); g.fillStyle = q; g.fillRect(0, 0, W, H);
   }
+  if (spy) return;
   if (p.alive && p.hp < 70) { const q = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.65); q.addColorStop(0, 'rgba(140,20,10,0)'); q.addColorStop(1, `rgba(140,20,10,${(1 - p.hp / 100) * 0.7})`); g.fillStyle = q; g.fillRect(0, 0, W, H); }
   // 거점 방향
   const z = goal(b, h, p), zx = z.x * cam.z + ox, zy = z.y * cam.z + oy;
@@ -295,8 +300,8 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   }
 }
 
-export function minimap(c: HTMLCanvasElement, b: Battle, hu: number) {
-  const h = b.humans[hu], p = b.body(hu), nat = [b.s.sides[0].nation, b.s.sides[1].nation], control = b.s.kind === 'control';
+export function minimap(c: HTMLCanvasElement, b: Battle, hu: number, pin: Pos | null = null, view: { x: number; y: number; w: number; h: number } | null = null) {
+  const spy = hu < 0, h = spy ? GHOST : b.humans[hu], p = spy ? { ...b.units[0], ...pin, alive: !!pin } : b.body(hu), nat = [b.s.sides[0].nation, b.s.sides[1].nation], control = b.s.kind === 'control';
   if (!h || !p) return;
   const g = c.getContext('2d')!, k = c.width / b.f.w, me = h.side;
   c.height = Math.round(b.f.h * k);
@@ -307,8 +312,9 @@ export function minimap(c: HTMLCanvasElement, b: Battle, hu: number) {
   g.fillStyle = '#6d6655'; for (const q of b.f.walls) if (q.kind === 'fort') g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); else if (q.kind === 'gate') { g.fillStyle = '#c99a5b'; g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); g.fillStyle = '#6d6655'; }
   if (b.s.kind !== 'ambush') b.f.zones.forEach((z, i) => { const on = control || i === b.zone; g.strokeStyle = on ? '#ffd23e' : '#fff8'; g.lineWidth = on ? 3 : 1.5; g.fillStyle = (z.owner < 0 ? '#b9b39a' : COAT[nat[z.owner]]) + '99'; g.beginPath(); g.arc(z.x * k, z.y * k, z.r * k, 0, 7); g.fill(); g.stroke(); });
   const dot = (x: number, y: number, r: number, col: string) => { g.fillStyle = '#1c1c14'; g.beginPath(); g.arc(x * k, y * k, r + 1, 0, 7); g.fill(); g.fillStyle = col; g.beginPath(); g.arc(x * k, y * k, r, 0, 7); g.fill(); };
-  for (const u of b.units) if (u.alive && (u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 2.4, DOT[b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side]]);
-  for (const u of b.tanks) if (u.hp > 0 && !u.out && (u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 4, u.truck ? '#ffe9a8' : DOT[nat[u.side]]);
-  for (const o of b.humans) { const u = b.units[o.unit]; if (!o.quit && o.side === me && u?.alive && u !== p) dot(u.x, u.y, 3.2, '#fff6d6'); }
+  for (const u of b.units) if (u.alive && (spy || u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 2.4, DOT[b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side]]);
+  for (const u of b.tanks) if (u.hp > 0 && !u.out && (spy || u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 4, u.truck ? '#ffe9a8' : DOT[nat[u.side]]);
+  for (const o of b.humans) { const u = b.units[o.unit]; if (!o.quit && (spy || o.side === me) && u?.alive && u !== p) dot(u.x, u.y, 3.2, '#fff6d6'); }
   if (p.alive) dot(p.x, p.y, 4, '#ffd23e');
+  if (view) { g.strokeStyle = '#fff6d6'; g.lineWidth = 2; g.strokeRect(view.x * k, view.y * k, view.w * k, view.h * k); }
 }

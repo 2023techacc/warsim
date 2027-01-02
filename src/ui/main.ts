@@ -5,6 +5,7 @@ import { CUSTOM, modeWith } from '../sim/modes';
 import type { BotLevel, ModeId, ShapeId, State, Terrain } from '../sim/types';
 import { cleanCode, steadyClock } from '../net/link';
 import { openBattle } from '../tac/game';
+import { openWatch } from '../tac/watch';
 import type { TacKind, TSide } from '../tac/types';
 import { Session, newCfg, type Cfg, type Pick, type Role, type Ui } from './session';
 import { cleanLevel, divCount } from '../sim/rules';
@@ -74,7 +75,8 @@ function set(k: string, v: string): string | void {
   switch (k) {
     case 'name': form.name = v; storage.set(NAME, v.trim()); return;
     case 'room': form.code = cleanCode(v); return;
-    case 'tab': form.tab = v as Tab; form.error = ''; if (v !== 'net' && v !== 'drill') fit(); break;
+    case 'tab': form.tab = v as Tab; form.error = ''; if (v !== 'custom' && form.pick.role === 'watch') form.pick.role = 'soldier'; // 관전은 커스텀과 친구와 하기에서만 한다.
+      if (v !== 'net' && v !== 'drill') fit(); break;
     case 'camp': editCamp(camp, v); break;
     case 'custom': put({ custom: v === '1' }); recall(); break;
     case 'kind': put({ kind: v as 'war' }); break;
@@ -161,6 +163,7 @@ function go(what: string, arg?: string) {
   const ses = cx.ses;
   if (what === 'talk') { if (arg?.trim()) ses?.act({ t: 'chat', text: arg }); return; }
   if (what === 'copy') { void copyLink(ses!.code).then((m) => screen?.toast(m)); return; }
+  if (what === 'watch') { ses?.act({ t: 'watch' }); return; }
   if (what === 'leave') return leave();
   if (what === 'host') { void connect('host'); return; }
   if (what === 'join') { void connect('join', cleanCode(arg ?? '')); return; }
@@ -198,7 +201,7 @@ const ui: Ui = {
   dirty() { dirty = true; },
   battle(b, t) {
     cx.game?.destroy();
-    cx.game = openBattle(app, cx.ses!, b, t, (to) => {
+    cx.game = (cx.ses!.hu < 0 ? openWatch : openBattle)(app, cx.ses!, b, t, (to) => {
       cx.game = null;
       if (to === 'lesson') { train('lesson'); return; }
       const s = cx.ses;

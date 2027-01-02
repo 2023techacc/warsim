@@ -26,7 +26,7 @@ export function mayNation(c: Cfg, people: Person[], id: string, i: number): bool
   const me = people.find((p) => p.id === id);
   if (!me || !c.custom) return false;
   if (!c.share) return me.host;
-  return people.some((p) => p.pick.side === i) ? me.pick.side === i : me.host;
+  return people.some((p) => p.pick.side === i && p.pick.role !== 'watch') ? me.pick.side === i && me.pick.role !== 'watch' : me.host;
 }
 /** 이 사람이 이 단추를 눌러도 되는지 */
 export function mayEdit(c: Cfg, people: Person[], id: string, v: string): boolean {

@@ -11,6 +11,7 @@ const FONT = '"IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-s
 
 export class MapView {
   g: CanvasRenderingContext2D; base: HTMLCanvasElement; paths: Path2D[];
+  /** 관전 중이면 모든 나라의 목표를 그린다. */ spy = false;
   x = 0; y = 0; z = 1; W = 1; H = 1; dpr = 1; t = 0;
   /** 내 사단과, 직접 싸우는 중인 지역 */ mine = -1; live = -1; /** 훈련에서 가리키는 지역 */ mark = -1; /** 캠페인 임무의 목표 지역 */ goals: number[] = [];
   sel = -1; picked = new Set<number>();
@@ -177,13 +178,14 @@ export class MapView {
       g.fillStyle = INK; g.font = `700 9px ${FONT}`; g.fillText(String(c + 1), x + 6, y - 10.5);
     });
     // 동맹 군단이 노리는 곳은 작은 깃발로, 동맹과 약속한 곳은 그 나라 색 고리로
-    if (me >= 0) for (const i of alliesOf(S, me as Side)) S.sides[i].obj.forEach((o, c) => {
+    const flags = me >= 0 ? alliesOf(S, me as Side) : this.spy ? S.names.map((_, i) => i).filter((i) => !S.out[i]) : [];
+    for (const i of flags) S.sides[i].obj.forEach((o, c) => {
       if (!o) return;
       const p = M.provs[o.target], x = p.x + (c ? 38 : -38), y = p.y - 8;
       g.strokeStyle = INK; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y + 10); g.lineTo(x, y - 12); g.stroke();
       g.fillStyle = TINT[i]; g.beginPath(); g.moveTo(x, y - 12); g.lineTo(x + 14, y - 7); g.lineTo(x, y - 2); g.closePath(); g.fill(); g.stroke();
     });
-    for (const q of S.pacts ?? []) if (me >= 0 && (q.by === me || q.to === me)) { const p = M.provs[q.prov]; g.strokeStyle = TINT[q.by === me ? q.to : q.by]; g.lineWidth = 6; g.setLineDash(q.on ? [] : [9, 8]); g.beginPath(); g.arc(p.x, p.y, 40, 0, 7); g.stroke(); g.setLineDash([]); }
+    for (const q of S.pacts ?? []) if (me < 0 ? this.spy : q.by === me || q.to === me) { const p = M.provs[q.prov]; g.strokeStyle = TINT[q.by === me ? q.to : q.by]; g.lineWidth = 6; g.setLineDash(q.on ? [] : [9, 8]); g.beginPath(); g.arc(p.x, p.y, 40, 0, 7); g.stroke(); g.setLineDash([]); }
     // 이동과 공격 화살표
     for (const d of shown) {
       if (d.moveTo < 0) continue;
