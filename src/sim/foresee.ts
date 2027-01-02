@@ -40,7 +40,7 @@ function* ponder(S: State, M: WorldMap, side: Side): Generator<void, Idea | null
   if (S.hour < 2 || (S.hour + side) % 2) return null;
   const boss = (lv: 'S' | 'C', i: number) => S.seats[seatId(S, side, lv, i)].human;
   // 사람이 지휘하는 사단은 그 명령을 따른다.
-  const free = boss('S', 0) ? [] : divsOf(S, side).filter((d) => d.alive && !seatOfDiv(S, d).human && !boss('C', d.corps) && seatLevel(S, seatOfDiv(S, d)) === 3 && !locked(S, d) && !(S.goal?.t === 'link' && S.goal.divs!.includes(d.id)) && !(battleOf(S, d.id)?.def ?? []).includes(d.id));
+  const free = boss('S', 0) ? [] : divsOf(S, side).filter((d) => d.alive && !seatOfDiv(S, d).human && !boss('C', d.corps) && seatLevel(S, seatOfDiv(S, d)) === 3 && !locked(S, d) && !S.goal?.divs?.includes(d.id) && !(battleOf(S, d.id)?.def ?? []).includes(d.id));
   if (!free.length) return null;
   const all = ideas(S, M, side, free);
   if (!all.length) return null;

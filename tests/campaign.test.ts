@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LAST, MISSIONS, UPS, buildBattle, buildWar, buy, cleanCamp, earned, isOpen, missionOf, newCamp, perksFor, record, scoreBattle, scoreWar, spent, stepOf, type BattleMission, type WarMission } from '../src/sim/campaign';
-import { divsOf, newState, ours, playerLevel, step, upgrade } from '../src/sim/engine';
+import { apply, divsOf, newState, ours, playerLevel, step, upgrade } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
 import type { TacResult } from '../src/tac/types';
 import { fight } from './helper';
@@ -115,6 +115,20 @@ describe('지도 임무', () => {
     expect(ours(S, a, 0) && ours(S, b, 0)).toBe(true);
     for (const p of M.provs) if (!p.capital) S.owner[p.id] = 0;
     step(S, M); expect(S.winner).toBe(0);
+  });
+  it('요새의 보급을 하루 끊으면 이기고, 길이 다시 열리면 처음부터 센다', () => {
+    const { S, M } = buildWar(missionOf('supply') as WarMission, newCamp(), me), q = S.goal!.provs[0];
+    for (const d of S.divs) Object.assign(d, { alive: d.loc === q && d.side === 1, rebuildAt: 1e9 });
+    const ring = (o: number) => { for (const n of M.provs[q].adj) S.owner[n] = o; };
+    ring(0); step(S, M); expect(S.goal!.lost).toBe(S.hour); for (let h = 0; h < 10; h++) { ring(0); step(S, M); }
+    ring(1); step(S, M); expect(S.goal!.lost).toBeUndefined();
+    for (let h = 0; h < 24; h++) { ring(0); step(S, M); } expect(S.winner).toBeNull();
+    ring(0); step(S, M); expect(S.winner).toBe(0);
+  });
+  it('노르센의 부름은 부탁 하나로 시작한다', () => {
+    const { S, M } = buildWar(missionOf('street') as WarMission, newCamp(), me), a = S.pacts![0];
+    expect(S.owner[a.prov]).toBe(2); expect(S.goal!.provs).toEqual([a.prov]);
+    expect(apply(S, M, S.players[0].seat, { t: 'answer', id: a.id, corps: 0 }).ok).toBe(true); step(S, M); expect(S.winner).toBeNull();
   });
   it('갇힌 사단이 모두 무너지면 진다', () => {
     const { S, M } = buildWar(missionOf('pocket') as WarMission, newCamp(), me);

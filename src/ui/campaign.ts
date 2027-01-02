@@ -84,6 +84,6 @@ export function goalBox(S: State, M: WorldMap): string {
   const g = S.goal, m = missionOf(S.camp);
   if (!g || !m) return '';
   const names = g.provs.map((q) => `<button data-go="${q}">${M.provs[q].name}${g.t === 'take' ? (S.team[S.owner[q]] === S.team[0] ? ' 점령함' : '') : ''}</button>`).join('');
-  const t = g.t === 'hold' ? (g.lost === undefined ? '이곳을 지키십시오.' : `<strong>${josa(M.provs[g.provs[0]].name, '을')} 빼앗겼습니다. ${left(S, g.lost + 24)} 안에 되찾으십시오.</strong>`) : g.t === 'take' ? g.provs.length > 1 ? '이곳을 모두 점령하십시오.' : '이곳을 점령하십시오.' : '갇힌 사단까지 우리 땅을 이으십시오.';
+  const t = g.t === 'hold' ? (g.lost === undefined ? '이곳을 지키십시오.' : `<strong>${josa(M.provs[g.provs[0]].name, '을')} 빼앗겼습니다. ${left(S, g.lost + 24)} 안에 되찾으십시오.</strong>`) : g.t === 'take' ? g.provs.length > 1 ? '이곳을 모두 점령하십시오.' : '이곳을 점령하십시오.' : g.t === 'cut' ? (g.lost === undefined ? '요새를 에워싸 보급을 끊으십시오. 적 수도로 이어진 땅이 없어야 합니다.' : `<strong>보급이 끊겼습니다. ${left(S, g.lost + 24)}만 버티십시오.</strong>`) : '갇힌 사단까지 우리 땅을 이으십시오.';
   return `<div class="order goal"><h3>${m.name} <small>${left(S, g.by)} 남음</small></h3><p>${t}</p><div class="row">${names}</div></div>`;
 }

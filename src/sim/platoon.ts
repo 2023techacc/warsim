@@ -77,7 +77,7 @@ export const toSquads = (p: PlatoonRules | undefined, lv: BotLevel): TacSquad[] 
 };
 /** 전투에 나갈 분대. 사단이 여럿이면 번갈아 내보낸다. 모두 기본이면 undefined */
 export function squadsFor(S: State, ds: Div[], bot: BotLevel): TacSquad[] | undefined {
-  const all = ds.map((d) => toSquads(platoonOf(S, d), platoonLevel(S, d))), n = Math.max(0, ...all.map((x) => x.length)), out: TacSquad[] = [];
-  for (let i = 0; i < n; i++) for (const x of all) if (x[i] && out.length < n) out.push(x[i]);
-  return n === 3 && out.every((q) => q.lv === bot && !q.men && !q.job) ? undefined : out;
+  const all = ds.map((d) => toSquads(platoonOf(S, d), platoonLevel(S, d))), n = Math.max(0, ...all.map((x) => x.length)), out: TacSquad[] = [], mix = new Set(ds.map((d) => d.side)).size > 1;
+  for (let i = 0; i < n; i++) all.forEach((x, k) => { if (x[i] && out.length < n) out.push(mix ? { ...x[i], nation: ds[k].side } : x[i]); });
+  return !mix && n === 3 && out.every((q) => q.lv === bot && !q.men && !q.job) ? undefined : out;
 }

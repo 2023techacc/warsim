@@ -1,4 +1,5 @@
 import { battleOf, divLabel, enemiesAt, hostile, visibleSet } from '../sim/engine';
+import { alliesOf } from '../sim/pact';
 import { rand, range } from '../sim/rng';
 import { capOf } from '../sim/rules';
 import type { Div, Side, State, WorldMap } from '../sim/types';
@@ -175,6 +176,14 @@ export class MapView {
       g.fillStyle = o.stance === 'attack' ? GOLD : '#f4ecd0'; g.beginPath(); g.moveTo(x, y - 18); g.lineTo(x + 21, y - 11); g.lineTo(x, y - 3); g.closePath(); g.fill(); g.stroke();
       g.fillStyle = INK; g.font = `700 9px ${FONT}`; g.fillText(String(c + 1), x + 6, y - 10.5);
     });
+    // 동맹 군단이 노리는 곳은 작은 깃발로, 동맹과 약속한 곳은 그 나라 색 고리로
+    if (me >= 0) for (const i of alliesOf(S, me as Side)) S.sides[i].obj.forEach((o, c) => {
+      if (!o) return;
+      const p = M.provs[o.target], x = p.x + (c ? 38 : -38), y = p.y - 8;
+      g.strokeStyle = INK; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y + 10); g.lineTo(x, y - 12); g.stroke();
+      g.fillStyle = TINT[i]; g.beginPath(); g.moveTo(x, y - 12); g.lineTo(x + 14, y - 7); g.lineTo(x, y - 2); g.closePath(); g.fill(); g.stroke();
+    });
+    for (const q of S.pacts ?? []) if (me >= 0 && (q.by === me || q.to === me)) { const p = M.provs[q.prov]; g.strokeStyle = TINT[q.by === me ? q.to : q.by]; g.lineWidth = 6; g.setLineDash(q.on ? [] : [9, 8]); g.beginPath(); g.arc(p.x, p.y, 40, 0, 7); g.stroke(); g.setLineDash([]); }
     // 이동과 공격 화살표
     for (const d of shown) {
       if (d.moveTo < 0) continue;

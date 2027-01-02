@@ -53,7 +53,10 @@ export interface Objective { target: number; stance: 'attack' | 'defend' }
 export type OpKind = 'break' | 'pincer' | 'feint' | 'landing' | 'capital' | 'counter';
 export interface Wing { divs: number[]; /** 차례로 차지할 지역 */ path: number[]; /** 미끼 */ bait?: boolean }
 export interface WarPlan { k: OpKind; aim: number; /** 양동의 거짓 목표 */ fake: number; /** 가둘 적이 있는 지역 */ bag: number[]; wings: Wing[]; /** 공격 개시 시각 */ go: number; until: number; on: boolean }
+/** 동맹끼리의 부탁. on이면 받아들여 corps 군단이 가고 있다. until은 답을 기다리거나 돕는 기한 */
+export interface Pact { id: number; by: Side; to: Side; prov: number; kind: 'attack' | 'defend'; at: number; until: number; on: boolean; corps: CorpsNo | -1 }
 export interface SideState {
+  /** 동맹마다 다시 부탁할 수 있는 시각, 고마움이 남은 시각 */ askAt?: Record<number, number>; thanks?: Record<number, number>; /** 생산의 일부를 받는 동맹 */ aid?: Side; /** 봇이 다시 부탁할 시각 */ begAt?: number;
   /** 봇이 다음 습격이나 매복을 벌일 시각 */ nextRaid?: number;
   op?: WarPlan | null; lastOp?: OpKind; /** 지금까지 쓴 작전 */ ops?: OpKind[];
   prod: [number, number, number]; stock: [number, number, number];
@@ -65,7 +68,7 @@ export interface Battle {
   prov: number; atkSide: Side; atk: number[]; def: number[]; since: number; ratio: number;
 }
 export interface LogItem {
-  id: number; h: number; side: Side | -1; kind: 'radio' | 'front' | 'order' | 'career' | 'chat';
+  id: number; h: number; side: Side | -1; kind: 'radio' | 'front' | 'order' | 'career' | 'chat' | 'ally';
   from: string; text: string; corps: CorpsNo | -1; div: number; prov: number; /** 한 사람에게만 보이는 소식 */ to: string;
 }
 export interface Player {
@@ -99,10 +102,10 @@ export interface Rules {
   /** 모두 %. 지도 포격의 세기, 직접 싸우는 전투의 예비대와 제한 시간 */ shell: number; men: number; time: number;
 }
 /** 통째로 JSON이라 그대로 저장하고 전송한다. */
-/** 캠페인 지도 임무의 목표. take는 모두 점령, hold는 기한까지 지키기, link는 갇힌 사단까지 보급 잇기 */
-export interface Goal { t: 'take' | 'hold' | 'link'; provs: number[]; /** 구할 사단 */ divs?: number[]; /** 기한(시각) */ by: number; /** 지킬 곳을 빼앗긴 시각 */ lost?: number; /** 무너진 우리 사단 수 */ fell: number }
+/** 캠페인 지도 임무의 목표. take는 모두 점령, hold는 기한까지 지키기, link는 갇힌 사단까지 보급 잇기, cut은 적 보급을 하루 동안 끊거나 빼앗기 */
+export interface Goal { t: 'take' | 'hold' | 'link' | 'cut'; provs: number[]; /** 구할 사단 */ divs?: number[]; /** 기한(시각) */ by: number; /** 지킬 곳을 빼앗긴 시각 */ lost?: number; /** 무너진 우리 사단 수 */ fell: number }
 export interface State {
-  goal?: Goal; /** 캠페인 임무 이름 */ camp?: string;
+  pacts?: Pact[]; pactId?: number; goal?: Goal; /** 캠페인 임무 이름 */ camp?: string;
   v: 2; /** 상대 봇의 난이도 */ level: BotLevel; /** 사람이 있는 편 봇의 난이도. 없으면 보통 */ ally?: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
   /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules; /** 직접 짠 나라 구성 */ world?: World;
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
@@ -112,6 +115,10 @@ export interface State {
   players: Player[]; /** 이긴 편(team). 무승부는 -1 */ winner: number | null; endReason: string;
 }
 export type Cmd =
+  /** 동맹에게 부탁하기, 받은 부탁에 답하기(-1은 거절), 생산 나눠 보내기(-1은 멈춤) */
+  | { t: 'ask'; to: Side; prov: number; kind: 'attack' | 'defend' }
+  | { t: 'answer'; id: number; corps: CorpsNo | -1 }
+  | { t: 'aid'; to: Side | -1 }
   | { t: 'prod'; prod: [number, number, number] }
   | { t: 'prio'; corps: CorpsNo | null }
   | { t: 'objective'; corps: CorpsNo; target: number; stance: 'attack' | 'defend' }

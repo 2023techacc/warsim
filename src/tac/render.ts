@@ -197,7 +197,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
     g.fillStyle = '#949080'; g.beginPath(); for (let i = 0; i < 6; i++) { const a = i * 1.047 + k.y; g.lineTo(k.x - 3 + Math.cos(a) * k.r * 0.6, k.y - 4 + Math.sin(a) * k.r * 0.5); } g.fill();
   }
   for (const k of b.tanks) if (k.hp > 0 && !k.out && vis(k.x, k.y) && (k.side === me || k.seen[me] > b.t)) { if (k.truck) truck(g, k, nat[k.side], false); else tank(g, k, nat[k.side], false); }
-  for (const u of b.units) if (u.alive && vis(u.x, u.y) && (u.side === me || u.seen[me] > b.t)) soldier(g, u, nat[u.side], u === p, u.side === me && u.squad === p.squad && u.hu < 0, b.t);
+  for (const u of b.units) if (u.alive && vis(u.x, u.y) && (u.side === me || u.seen[me] > b.t)) soldier(g, u, b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side], u === p, u.side === me && u.squad === p.squad && u.hu < 0, b.t);
   for (const q of f.walls) {
     if (!q.tall || !vis(q.x, q.y) && !vis(q.x + q.w, q.y + q.h)) continue;
     g.fillStyle = 'rgba(20,18,10,.28)'; g.fillRect(q.x + 5, q.y + 7, q.w, q.h);
@@ -307,7 +307,7 @@ export function minimap(c: HTMLCanvasElement, b: Battle, hu: number) {
   g.fillStyle = '#6d6655'; for (const q of b.f.walls) if (q.kind === 'fort') g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); else if (q.kind === 'gate') { g.fillStyle = '#c99a5b'; g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); g.fillStyle = '#6d6655'; }
   if (b.s.kind !== 'ambush') b.f.zones.forEach((z, i) => { const on = control || i === b.zone; g.strokeStyle = on ? '#ffd23e' : '#fff8'; g.lineWidth = on ? 3 : 1.5; g.fillStyle = (z.owner < 0 ? '#b9b39a' : COAT[nat[z.owner]]) + '99'; g.beginPath(); g.arc(z.x * k, z.y * k, z.r * k, 0, 7); g.fill(); g.stroke(); });
   const dot = (x: number, y: number, r: number, col: string) => { g.fillStyle = '#1c1c14'; g.beginPath(); g.arc(x * k, y * k, r + 1, 0, 7); g.fill(); g.fillStyle = col; g.beginPath(); g.arc(x * k, y * k, r, 0, 7); g.fill(); };
-  for (const u of b.units) if (u.alive && (u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 2.4, DOT[nat[u.side]]);
+  for (const u of b.units) if (u.alive && (u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 2.4, DOT[b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side]]);
   for (const u of b.tanks) if (u.hp > 0 && !u.out && (u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 4, u.truck ? '#ffe9a8' : DOT[nat[u.side]]);
   for (const o of b.humans) { const u = b.units[o.unit]; if (!o.quit && o.side === me && u?.alive && u !== p) dot(u.x, u.y, 3.2, '#fff6d6'); }
   if (p.alive) dot(p.x, p.y, 4, '#ffd23e');

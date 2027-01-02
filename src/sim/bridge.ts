@@ -11,6 +11,13 @@ export function joinable(S: State, p: Player): Battle | null {
   if (p.div < 0 || !S.divs[p.div]?.alive || S.hour < p.battleAt) return null;
   return battleOf(S, p.div) ?? null;
 }
+/** 우리 사단이 바로 곁에 있어 도우러 갈 수 있는 동맹의 전투 */
+export function allyBattle(S: State, M: WorldMap, p: Player): Battle | null {
+  const d = S.divs[p.div];
+  if (!d?.alive || S.hour < p.battleAt || battleOf(S, d.id)) return null;
+  const pal = (i: number) => S.divs[i].side !== p.side && !hostile(S, S.divs[i].side, p.side), near = (q: number) => q === d.loc || M.provs[d.loc].adj.includes(q);
+  return S.battles.find((b) => (b.atk.some(pal) && (near(b.prov) || b.atk.some((i) => near(S.divs[i].loc)))) || (b.def.some(pal) && near(b.prov))) ?? null;
+}
 /** 매복에 당한 사단의 보급이 끊기는 시간. 작전 간격(18시간)보다 짧아야 적이 내내 굶지 않는다. */
 const CUT = 12;
 export type Op = 'raid' | 'ambush';
@@ -34,6 +41,8 @@ export function kindOf(S: State, M: WorldMap, b: Battle): TacKind {
   return 'assault';
 }
 
+/** 여러 나라가 섞였으면 나라마다 묶어 부른다. */
+const forces = (S: State, ds: Div[], always = false) => { const ns = [...new Set(ds.map((d) => d.side))]; return ns.map((n) => `${always || ns.length > 1 ? `${short(S, n)} ` : ''}${ds.filter((d) => d.side === n).map(divLabel).join(', ')}`).join(', '); };
 /** back은 이 싸움터를 옆에서 포격하고 있는 아군 사단 */
 function sideSetup(S: State, ds: Div[], side: Side, back: Div[]): TacSideSetup {
   const n = Math.max(1, ds.length);
@@ -41,7 +50,7 @@ function sideSetup(S: State, ds: Div[], side: Side, back: Div[]): TacSideSetup {
   const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
   const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n, R = S.rules?.nations[side], bot = ds[0] ? platoonLevel(S, ds[0]) : botLevel(S, side), squads = squadsFor(S, ds, bot);
   return {
-    label: ds.map(divLabel).join(', ') || '수비대', nation: side, short: short(S, side),
+    label: forces(S, ds, S.names.length > 2) || '수비대', nation: side, short: [...new Set([side, ...ds.map((d) => d.side)])].map((n) => short(S, n)).join('·'),
     tickets: Math.round((18 + Math.min(200, men) * 0.16 + org * 0.1) * ((S.rules?.men ?? 100) / 100)),
     skill: Math.min(1, 0.2 + org / 190 + cmd * 0.25),
     tanks: Math.min(2, Math.round(tanks / 20)),
@@ -126,7 +135,7 @@ export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): M
   const hit = (ds: Div[], org: number) => ds.forEach((d) => {
     d.org = Math.max(0, d.org - org / Math.sqrt(ds.length)); d.men = Math.max(3, d.men - (lost(ds) * 0.16) / ds.length); d.lastFight = S.hour;
   });
-  const names = (ds: Div[]) => `${short(S, ds[0].side)} ${ds.map(divLabel).join(', ')}`;
+  const names = (ds: Div[]) => forces(S, ds, true);
   if (t.op === 'battle') {
     const wl = r.quit ? 20 : 30;
     hit(L, wl); hit(W, 7);

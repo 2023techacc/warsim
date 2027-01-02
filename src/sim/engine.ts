@@ -1,4 +1,5 @@
 import { runBots, thinkers } from './bots';
+import { aid, answer, ask, leavePact, runPacts, share } from './pact';
 import { foresee, type Plans } from './foresee';
 import { seatLevel, seatNo } from './platoon';
 import { runRaids } from './raids';
@@ -242,6 +243,9 @@ export function apply(S: State, M: WorldMap, seat: number, cmd: Cmd): Result {
   const ownCorps = d && me.level === 'C' && d.corps === me.idx;
 
   switch (cmd.t) {
+    case 'ask': case 'answer': case 'aid':
+      if (me.level !== 'S') return no('동맹과의 일은 총사령관만 정합니다.');
+      return cmd.t === 'ask' ? ask(S, M, me, cmd.to, cmd.prov, cmd.kind) : cmd.t === 'answer' ? answer(S, M, me, cmd.id, cmd.corps) : aid(S, me, cmd.to);
     case 'prod': {
       if (me.level !== 'S') return no('생산은 총사령관만 정합니다.');
       const sum = cmd.prod.reduce((a, b) => a + Math.max(0, b), 0);
@@ -257,10 +261,11 @@ export function apply(S: State, M: WorldMap, seat: number, cmd: Cmd): Result {
       if (me.level !== 'S') return no('군단 목표는 총사령관만 정합니다.');
       const o: Objective = { target: cmd.target, stance: cmd.stance };
       const old = sd.obj[cmd.corps];
+      const broke = me.human ? leavePact(S, me, cmd.corps, cmd.target) : '';
       if (old && old.target === o.target && old.stance === o.stance) return yes();
       sd.obj[cmd.corps] = o; sd.plan[cmd.corps] = null;
       log(S, { kind: 'order', side: me.side, from: `총사령관 ${me.name}`, corps: cmd.corps, prov: cmd.target, text: `${cmd.corps + 1}군단, ${o.stance === 'attack' ? `${josa(tp!.name, '을')} 점령하라.` : `${tp!.name} 일대를 사수하라.`}` });
-      return yes(`${cmd.corps + 1}군단에 목표를 내렸습니다.`);
+      return yes(`${cmd.corps + 1}군단에 목표를 내렸습니다.${broke}`);
     }
     case 'air':
       if (me.level !== 'S') return no('폭격은 총사령관만 승인합니다.');
@@ -398,7 +403,7 @@ export function step(S: State, M: WorldMap, plans?: Plans) {
 }
 
 /** 한 시간의 앞부분. 최강 사단장이 앞일을 그려 보기 바로 전까지 */
-export function dawn(S: State, M: WorldMap) { S.hour++; supply(S, M); runBots(S, M); }
+export function dawn(S: State, M: WorldMap) { S.hour++; supply(S, M); runPacts(S, M); runBots(S, M); }
 
 /** 수도(내전은 도시)와 이어져 보급이 닿는 지역 */
 export function supplyNet(S: State, M: WorldMap, team: number, owner = S.owner): Set<number> {
@@ -545,7 +550,8 @@ function produce(S: State, M: WorldMap) {
     if (S.out[side]) continue;
     const s = S.sides[side];
     const pts = (factories(S, M, side) / 4) * prodRate(S, side);
-    for (let i = 0; i < 3; i++) s.stock[i] = Math.min(60, s.stock[i] + (pts * s.prod[i]) / 100 / COST[i]);
+    const made = share(S, side, s.prod.map((v, i) => (pts * v) / 100 / COST[i]));
+    for (let i = 0; i < 3; i++) s.stock[i] = Math.min(60, s.stock[i] + made[i]);
     const list = S.divs.filter((d) => d.alive && d.side === side && d.supplied && !isFighting(S, d))
       .sort((a, b) => Number(b.corps === s.prio) - Number(a.corps === s.prio) || a.men - b.men);
     const keys = ['men', 'tanks', 'guns'] as const;
@@ -670,6 +676,13 @@ function checkEnd(S: State, M: WorldMap) {
       if (!left.length) return end(foe, '갇힌 사단이 모두 무너졌습니다.');
       const net = supplyNet(S, M, us);
       if (left.every((d) => net.has(d.loc))) return end(us, '보급로가 이어졌습니다. 갇혔던 전우들이 돌아옵니다.');
+    }
+    if (g.t === 'cut') {
+      const net = supplyNet(S, M, foe), won = g.provs.filter((q) => ours(S, q, 0)).length;
+      if (g.provs.some((q) => !ours(S, q, 0) && net.has(q))) g.lost = undefined;
+      else if (won === g.provs.length) return end(us, `${josa(names, '을')} 빼앗았습니다.`);
+      else if (g.lost === undefined) { g.lost = S.hour; log(S, { kind: 'front', prov: g.provs[0], text: `${names}의 보급이 끊겼습니다. 하루만 버티면 적이 손을 듭니다.` }); }
+      else if (S.hour - g.lost >= 24) return end(us, `보급이 끊긴 ${names}의 적이 항복했습니다.`);
     }
     if (g.t === 'hold') {
       const gone = g.provs.find((q) => !ours(S, q, 0));

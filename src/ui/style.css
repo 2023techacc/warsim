@@ -140,7 +140,7 @@ summary { display: grid; grid-template-columns: auto 1fr 54px; gap: 8px; align-i
 .log button { width: 100%; text-align: left; background: var(--od); font-size: 15px; box-shadow: none; line-height: 1.45; }
 .log button:disabled { opacity: 1; }
 .log small { display: block; }
-.log .front button { background: #6b3527; } .log .order button { background: #efe3b8; color: var(--dark); } .log .order small { color: #5b5535; }
+.log .ally button { background: #2f5b50; } .log .ally small { color: #cfe3d4; } .log .front button { background: #6b3527; } .log .order button { background: #efe3b8; color: var(--dark); } .log .order small { color: #5b5535; }
 .log .career button { background: var(--gold); color: var(--dark); } .log .career small { color: #564710; }
 .modal { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: #14160fb5; overflow: auto; }
 .modal > div, .tac-card > div { width: min(480px, 100%); background: var(--od); border-radius: 8px; padding: 24px; box-shadow: 0 8px 0 #0006; display: grid; gap: 12px; }

@@ -1,6 +1,7 @@
 import { PROMOTE_AT, RANKS, RANK_AT, battleOf, cantShell, clock, divLabel, divsOf, enemiesAt, factories, friendsAt, hostile, ours, playerLevel, seatId, seatOfDiv, short, visibleSet, vpOf } from '../sim/engine';
-import { OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
+import { allyBattle, OPS, joinable, kindOf, raidTargets, type Report } from '../sim/bridge';
 import { LEVELS, modeOf } from '../sim/modes';
+import { allyState, alliesOf, asksFor, cantAsk, pactWork } from '../sim/pact';
 import { incoming } from '../sim/raids';
 import { OPS_NAME } from '../sim/ops';
 import { airMax, capOf, tplOf } from '../sim/rules';
@@ -60,9 +61,24 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       <p class="ord">${d.order ? `명령: ${M.provs[d.order.target].name} ${d.order.kind === 'attack' ? '공격' : '방어'}` : '받은 명령 없음'}</p>${d.excuse ? `<q>${d.excuse}</q>` : ''}${extra}</article>`;
   };
   const battleBox = (S: State, p: Player) => {
-    const b = joinable(S, p);
+    const b = joinable(S, p), pal = b ? null : allyBattle(S, M, p);
+    if (pal && !ses.live) return `<div class="call"><h3>${M.provs[pal.prov].name}, 동맹이 ${!hostile(S, pal.atkSide, p.side) ? '공격' : '방어'} 중</h3><p>바로 곁에서 동맹이 싸우고 있습니다. 도우러 가서 이기면 적의 조직력을 크게 깎습니다.</p><button class="go" data-k="fight">동맹 도우러 가기</button></div>`;
     if (!b || ses.live) return '';
     return `<div class="call"><h3>${M.provs[b.prov].name} ${KINDS[kindOf(S, M, b)].name}, ${!hostile(S, b.atkSide, p.side) ? '공격' : '방어'} 중</h3><p>직접 이기면 적 사단의 조직력을 크게 깎습니다.</p><button class="go" data-k="fight">전투 참가</button></div>`;
+  };
+  /** 동맹이 총사령관에게 보낸 부탁. 놓치지 않게 맨 위에 둔다. */
+  const asked = (S: State, side: number) => {
+    const busy = (c: CorpsNo) => !!pactWork(S, side, c);
+    return asksFor(S, side).map((a) => `<div class="call"><h3>${short(S, a.by)}의 부탁</h3><p>${josa(M.provs[a.prov].name, '을')} ${a.kind === 'attack' ? '함께 공격하자고' : '함께 지켜 달라고'} 합니다. ${a.until - S.hour}시간 안에 답해야 합니다.</p><div class="row">${([0, 1] as CorpsNo[]).map((c) => `<button class="go" data-answer="${a.id},${c}"${busy(c) ? ' disabled' : ''}>${c + 1}군단 보내기</button>`).join('')}<button data-go="${a.prov}">위치 보기</button><button data-answer="${a.id},-1">거절</button></div></div>`).join('');
+  };
+  /** 총사령관이 보는 동맹의 형편과 약속 */
+  const pals = (S: State, side: number) => {
+    const ids = alliesOf(S, side);
+    if (!ids.length) return '';
+    return `<h3 class="sec">동맹</h3>${ids.map((i) => {
+      const st = allyState(S, M, i), q = (S.pacts ?? []).filter((x) => (x.by === side && x.to === i) || (x.on && x.to === side && x.by === i));
+      return `<article class="div"><h3><span class="n${i}">${S.names[i].short}</span> <small>사단 ${st.n}개, 조직력 ${Math.round(st.org)}${st.danger ? ', <strong class="bad">수도 위험</strong>' : ''}</small></h3>${q.map((x) => `<p class="ord">${M.provs[x.prov].name} ${x.kind === 'attack' ? '공동 공격' : '공동 방어'}: ${!x.on ? '답을 기다리는 중' : `${x.to === side ? '우리' : short(S, x.to)} ${(x.corps as number) + 1}군단이 가는 중, ${x.until - S.hour}시간 남음`}</p>`).join('') || '<p class="ord">함께 하는 작전 없음</p>'}<div class="row"><button data-aid="${S.sides[side].aid === i ? -1 : i}">${S.sides[side].aid === i ? '물자 지원 멈추기' : '물자 지원하기'}</button></div></article>`;
+    }).join('')}<p class="note">지도에서 지역을 누르면 동맹에게 함께 치거나 지켜 달라고 부탁할 수 있습니다. 물자를 지원하면 생산의 25%가 그 동맹에게 가고, 받는 동안 부탁을 더 잘 들어줍니다.</p>`;
   };
   const promo = (p: Player) => {
     if (!p.offer) return '';
@@ -119,7 +135,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     }
     const PRE: [string, [number, number, number]][] = [['보병', [70, 15, 15]], ['균형', [40, 32, 28]], ['전차', [25, 60, 15]], ['포병', [25, 15, 60]]];
     return `<h2>총사령관 ${esc(p.name)}</h2><p class="sub">${S.names[p.side].name}. 공장 ${factories(S, M, p.side)}곳${S.rules ? `, 생산력 ${S.rules.nations[p.side].prod}%` : ''}, 폭격기 ${sd.air}/${airMax(S, p.side)}</p>
-      <h3 class="sec">생산</h3><div class="mix">${['보병', '전차', '포'].map((n, i) => `<span class="m${i}" style="flex:${sd.prod[i]}">${n} ${sd.prod[i]}%</span>`).join('')}</div>
+      ${pals(S, p.side)}<h3 class="sec">생산</h3><div class="mix">${['보병', '전차', '포'].map((n, i) => `<span class="m${i}" style="flex:${sd.prod[i]}">${n} ${sd.prod[i]}%</span>`).join('')}</div>
       <div class="row seg">${PRE.map(([n, v]) => `<button data-prod="${v.join()}" ${press(v.every((x, i) => Math.abs(x - sd.prod[i]) < 2))}>${n}</button>`).join('')}</div>
       <p class="kit">재고: 보병 장비 ${Math.round(sd.stock[0])} · 전차 ${Math.round(sd.stock[1])} · 포 ${Math.round(sd.stock[2])}</p>
       <h3 class="sec">보충 우선</h3><div class="row seg">${[['고르게', ''], ['1군단', '0'], ['2군단', '1']].map(([n, v]) => `<button data-prio="${v}" ${press(String(sd.prio ?? '') === v)}>${n}</button>`).join('')}</div>
@@ -156,6 +172,9 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     };
     if (lv === 'S') {
       for (const c of [0, 1]) btn.push(`<button class="go" data-obj="${c}">${c + 1}군단 ${enemy ? '점령 목표로' : '사수 지점으로'}</button>`);
+      const whys: string[] = [];
+      for (const i of alliesOf(S, p.side)) { const why = cantAsk(S, M, p.side, i, q, enemy ? 'attack' : 'defend'); if (why) whys.push(why); btn.push(`<button data-ask="${i}"${why ? ' disabled' : ''}>${short(S, i)}에 ${enemy ? '함께 공격' : '방어'} 부탁</button>`); }
+      if (whys.length) btn.push(`<span class="note">${[...new Set(whys)].join(' ')}</span>`);
       if (foes.length) btn.push(`<button data-k="air"${S.sides[p.side].air ? '' : ' disabled'}>폭격 (${S.sides[p.side].air})</button>`);
       btn.push(guns(false));
     } else if (lv === 'C') {
@@ -191,10 +210,10 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
         soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? '' : '기다리기 지루하면 빨리감기를 쓰거나 '}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다. 적이 우리 사단을 습격하러 오면 알려 드리니 막으러 나가십시오.`,
         D: '지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 포가 10문 넘으면 이웃한 적을 포격해 참호를 먼저 부술 수 있습니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.',
         C: '카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.',
-        S: '지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다.',
+        S: `지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다.${alliesOf(S, p.side).length ? ' 동맹에게 함께 치거나 지켜 달라고 부탁하고 물자도 보낼 수 있습니다.' : ''}`,
       };
       const quest = ses.mission;
-      if (quest) return `${briefing(quest)}<p>${t[lv]}</p><p>보급은 수도와 이어진 땅에만 닿습니다. 금색 점선이 목표입니다.</p><button class="go" data-k="start">${S.hour ? '확인' : '임무 시작'}</button>`;
+      if (quest) return `${briefing(quest)}<p>${t[lv]}</p><p>보급은 수도와 이어진 땅에만 닿습니다. 금색 점선이 목표입니다.</p>${lv === 'S' && alliesOf(S, p.side).length ? '<p>동맹의 부탁은 지휘 칸 위에 뜹니다. 지도에서 지역을 눌러 함께 치거나 지켜 달라고 부탁할 수도 있습니다.</p>' : ''}<button class="go" data-k="start">${S.hour ? '확인' : '임무 시작'}</button>`;
       return `<h2>${m.name}, ${roleName(lv)}</h2><p>${desc}</p><p>${t[lv]}</p>
         <p>${hold ? `공격 쪽은 ${days}일 안에 수도를 빼앗아야 합니다.` : S.names.length === 2 ? `적 수도를 점령하거나 적의 도시 대부분을 빼앗으면 이깁니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.` : `수도를 잃은 나라는 항복하고 땅은 점령국이 가져갑니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.`}</p>
         <p>보급은 수도${m.cityBase || M.split ? '나 도시' : ''}와 이어진 땅에만 닿습니다. 길이 끊긴 사단은 빠르게 약해지고, 물러날 곳이 없으면 항복합니다.</p>
@@ -245,7 +264,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     const scout = p && !ses.live ? intel(S, p.side) : null;
     const raid = p && !ses.live && S.winner === null ? incoming(S, p) : null;
     put('.live', raid ? `<b>${raid.op === 'raid' ? '적 야간 습격' : '적 매복'}, ${Math.max(1, raid.at - S.hour)}시간 남음</b><br>${raid.op === 'raid' ? `습격대가 ${josa(divLabel(S.divs[raid.to]), '을')} 노립니다. 막으면 적 조직력이 깎이고, 뚫리면 우리 참호가 무너지고 조직력이 깎입니다.` : `${divLabel(S.divs[raid.to])}의 보급대를 노립니다. 직접 호위해 이기면 조직력과 병력이 회복되고, 뚫리면 보급이 끊깁니다.`} 나서지 않으면 부대가 알아서 맞섭니다.<br><button data-k="defend">${raid.op === 'raid' ? '진지 지키러 가기' : '보급대 호위하기'}</button>` : scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(', '))} 참전. ` : ''}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? '<br><button data-k="join">함께 싸우기</button>' : ''}` : '');
-    if (!typing()) put('.panel', goalBox(S, M) + (tab === 'cmd' ? panel(S) : logs(S)));
+    if (!typing()) put('.panel', (tab === 'cmd' && p && playerLevel(S, p) === 'S' ? asked(S, p.side) : '') + goalBox(S, M) + (tab === 'cmd' ? panel(S) : logs(S)));
     app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
     put('.act', actBar(S));
     const box = app.querySelector<HTMLElement>('.modal')!;
@@ -267,6 +286,9 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     else if (d.tab) { tab = d.tab as typeof tab; app.querySelector('.panel')!.scrollTop = 0; }
     else if (d.go) { const n = Number(d.go); if (n >= 0) { view.sel = n; view.focus(n); } }
     else if (d.pick) { const i = Number(d.pick); if (view.picked.has(i)) view.picked.delete(i); else view.picked.add(i); }
+    else if (d.ask) { cmd({ t: 'ask', to: Number(d.ask), prov: q, kind: ours(S, q, p!.side) ? 'defend' : 'attack' }); view.sel = -1; }
+    else if (d.answer) { const [id, c] = d.answer.split(',').map(Number); cmd({ t: 'answer', id, corps: c as CorpsNo | -1 }); }
+    else if (d.aid) cmd({ t: 'aid', to: Number(d.aid) });
     else if (d.op) act({ t: 'op', op: d.op as 'raid', prov: Number(d.prov) });
     else if (d.press) cmd({ t: 'press', div: Number(d.press) });
     else if (d.fire) cmd({ t: 'fire', div: Number(d.fire) });

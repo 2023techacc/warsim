@@ -1,8 +1,9 @@
 import { apply, battleOf, leaveSeat, log, newPlayer, newState, playerLevel, playerOf, step, takeSeat, type Result } from '../sim/engine';
-import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
+import { allyBattle, applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
 import { buildBattle, buildWar, missionOf, type Camp, type Mission } from '../sim/campaign';
 import { planAhead, willThink, type Plans } from '../sim/foresee';
 import { makeMap } from '../sim/map';
+import { asksFor } from '../sim/pact';
 import { incoming } from '../sim/raids';
 import { modeWith } from '../sim/modes';
 import { cleanLevel, cleanRules, divCount } from '../sim/rules';
@@ -329,7 +330,7 @@ export class Session {
       }
       case 'fight': {
         if (this.b) return no('지금은 다른 전투가 진행 중입니다.');
-        const x = joinable(S, p);
+        const x = joinable(S, p) ?? allyBattle(S, M, p);
         if (!x) return no('참가할 전투가 없습니다.');
         this.begin(battleSetup(S, M, x)); return this.enter(id);
       }
@@ -455,11 +456,16 @@ export class Session {
   }
   private tick() {
     const S = this.S!, before = S.players.map((p) => [p, p.offer, p.seat] as const);
-    const old = new Set(S.raids);
+    const old = new Set(S.raids), heard = S.logId;
     step(S, this.M!, this.plan?.done ?? undefined); this.plan = null;
     if (S.winner !== null) { this.speed = 0; this.hunt = false; }
     for (const [p, offer, seat] of before) if (!this.multi && ((p.offer && !offer) || p.seat !== seat)) { this.speed = 0; this.hunt = false; }
     for (const p of S.players) {
+      if (playerLevel(S, p) === 'S') {
+        // 동맹의 부탁은 시간을 멈추고 알린다. 다른 소식은 흘려 보낸다.
+        const word = S.log.filter((l) => l.id > heard && l.kind === 'ally' && l.side === p.side).at(-1), m = word ? `${word.from}: ${word.text}` : '';
+        if (asksFor(S, p.side).some((a) => a.at === S.hour)) this.alert(p.id, m); else if (m) { if (p.id === this.me) this.ui.toast(m); else this.links.get(p.id)?.send({ k: 'toast', m }); }
+      }
       const x = incoming(S, p);
       if (x && !old.has(x)) this.alert(p.id); // 내용은 지도 위 안내판에 나온다.
       const b = joinable(S, p), key = b ? b.prov * 10000 + b.since : -1;

@@ -15,7 +15,7 @@ export const KINDS: Record<TacKind, { name: string; desc: string; atk: string; d
 };
 
 /** men이 없으면 전투 종류에 맞춘 기본 병과. job은 0 알아서, 1 정면, 2 우회, 3 후방 */
-export interface TacSquad { lv: BotLevel; men?: Cls[]; job?: number }
+export interface TacSquad { lv: BotLevel; /** 동맹이 섞여 싸울 때 이 분대의 나라 */ nation?: number; men?: Cls[]; job?: number }
 export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; /** 포격을 부를 수 있는 횟수 */ shells: number; ammo: number; bot: BotLevel;
   /** 분대마다 따로 정한 것. 없으면 기본 세 분대 */ squads?: TacSquad[]; /** 병사 체력과 다시 나오는 시간의 배율 */ hp?: number; wait?: number }
 export interface TacSetup { /** 직접 정한 제한 시간(초) */ time?: number;

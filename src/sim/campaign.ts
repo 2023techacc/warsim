@@ -134,22 +134,33 @@ export const MISSIONS: Mission[] = [
     stage: (S, M) => ({ goal: { t: 'hold', provs: [capitalOf(M, 0).id] }, idx: 0 }),
   },
   {
-    t: 'battle', id: 'supply', step: 11, name: '얼어붙은 길', kind: 'ambush', terrain: 'hill', atk: true, rank: 5, seed: 19, shape: 'fjord',
-    brief: '제국의 겨울 보급은 산길 하나에 매달려 있습니다. 총사령관이 직접 갈 일은 아니지만, 이 길은 당신이 가장 잘 압니다. 옛 소대가 기다립니다.',
-    after: '옛 소대는 이번에도 모두 돌아왔습니다. 제국의 공장에는 석탄이 닿지 않습니다.',
-    aim: '보급 차량 다섯 대 중 세 대를 부수십시오.', bonus: [{ k: 'deaths', n: 1 }, { k: 'losses', n: 12 }], perk: '마지막 공세에서 적의 생산이 반으로 줄어듭니다',
-    set(q) { q.sides[1].tickets += 3; },
+    t: 'war', id: 'supply', step: 11, name: '얼어붙은 길', mode: 'classic', shape: 'fjord', seed: 26, role: 'S', days: 14,
+    brief: '제국의 겨울 보급은 산길 하나에 매달려 있고, 그 길목을 요새가 지킵니다. 정면으로는 무너지지 않습니다. 둘레를 빼앗아 길을 끊으면 하루 만에 손을 들 것입니다.',
+    after: '요새의 문이 안에서 열렸습니다. 총성은 없었습니다. 제국의 공장에는 석탄이 닿지 않습니다.',
+    aim: '14일 안에 표시된 요새를 에워싸 하루 동안 보급을 끊으십시오. 빼앗아도 됩니다.', bonus: [{ k: 'day', n: 9 }, { k: 'fell', n: 0 }], perk: '마지막 공세에서 적의 생산이 반으로 줄어듭니다',
+    rules(r) { r.nations[0].army[0].n += 1; r.nations[1].army[0].n += 2; r.nations[1].dig = 60; },
+    stage(S, M) {
+      const c = cities(S, M, 1)[0], ds = divsOf(S, 1).filter((d) => d.kind === 'inf').slice(-2);
+      for (const d of ds) { d.loc = c; d.dig = 1; d.org = 100; d.men = Math.max(d.men, 95); }
+      return { goal: { t: 'cut', provs: [c], divs: ds.map((d) => d.id) }, idx: 0 };
+    },
   },
   {
-    t: 'battle', id: 'street', step: 11, name: '노르센의 부름', kind: 'control', terrain: 'city', atk: true, rank: 5, seed: 20, shape: 'metro',
-    brief: '중립을 지키던 노르센 왕국의 항구에 제국군이 들어왔습니다. 왕은 도와 달라고 했습니다. 항구를 지켜 내면 노르센은 더 많은 병력을 보낼 것입니다.',
+    t: 'war', id: 'street', step: 11, name: '노르센의 부름', mode: 'alliance', shape: 'quadsea', seed: 27, role: 'S', days: 10,
+    brief: '중립을 지키던 노르센 왕국으로 타리아군이 밀고 들어왔습니다. 타리아는 제국 편에 섰습니다. 노르센의 왕은 군단을 보내 달라고 했습니다. 이제 우리에게도 동맹이 생겼습니다.',
     after: '노르센의 왕이 항구에서 당신의 손을 잡았습니다. 봄이 오면 함께 나아가기로 했습니다.',
-    aim: '더 많은 거점을 차지해 적 병력을 먼저 바닥내십시오.', bonus: [{ k: 'kills', n: 14 }, { k: 'losses', n: 45 }], perk: '마지막 공세에 노르센 사단이 둘 더 옵니다',
-    set(q) { q.sides[0].tickets += 4; },
+    aim: '10일 동안 표시된 노르센의 도시를 지키십시오. 빼앗기면 하루 안에 되찾아야 합니다.', bonus: [{ k: 'fell', n: 0 }, { k: 'keep', n: 1 }], perk: '마지막 공세에 노르센 사단이 둘 더 옵니다',
+    rules(r) { r.nations[3].army[0].n += 1; r.nations[0].army[0].n += 1; r.nations[2].def = 125; r.nations[2].dig = 60; },
+    stage(S, M) {
+      const q = cities(S, M, 2)[0];
+      // 시작하자마자 노르센이 도움을 청한다.
+      S.pactId = 1; S.pacts = [{ id: 1, by: 2, to: 0, prov: q, kind: 'defend', at: 0, until: 24, on: false, corps: -1 }];
+      return { goal: { t: 'hold', provs: [q] }, idx: 0 };
+    },
   },
   {
     t: 'war', id: 'final', step: 12, name: '마지막 공세', mode: 'alliance', shape: 'quad', seed: 25, role: 'S', days: 30,
-    brief: '노르센이 우리 편에 섰고, 타리아는 제국 편에 섰습니다. 네 나라가 한 대륙에서 맞섭니다. 카르덴의 수도에 깃발이 오르면 전쟁은 끝납니다.',
+    brief: '봄이 왔습니다. 벨로아와 노르센이 한편, 카르덴과 타리아가 한편으로 한 대륙에서 맞섭니다. 카르덴의 수도에 깃발이 오르면 전쟁은 끝납니다.',
     after: '카르덴의 수도에서 종이 울렸습니다. 당신은 처음 지켰던 국경 초소를 찾아갔습니다. 그곳에는 이미 꽃이 피어 있었습니다.',
     aim: '30일 안에 카르덴의 수도를 점령하십시오.', bonus: [{ k: 'day', n: 20 }, { k: 'fell', n: 2 }],
     rules(r, won) { r.nations[1].army[0].n += 1; r.nations[1].dig = 60; for (const i of [0, 2]) r.nations[i].def = 106; if (won('supply')) for (const i of [1, 3]) r.nations[i].prod = 50; if (won('street')) r.nations[2].army[0].n += 2; },
