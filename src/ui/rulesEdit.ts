@@ -1,4 +1,5 @@
 import { baseQuick, cleanQuick, type QuickRules } from '../sim/bridge';
+import { LUCKS, rollQuick, rollRules, type Luck, type Part } from '../sim/chance';
 import { modeOf } from '../sim/modes';
 import { PLATOONS, SQUAD_MAX, cleanSeat, stdPlatoon } from '../sim/platoon';
 import { PCT_RANGE, PRESETS, UNIT_MAX, armyCount, baseRules, cleanRules, fill, isArmor, type Preset } from '../sim/rules';
@@ -6,8 +7,14 @@ import type { PlatoonRules, Rules, SeatRules, Unit } from '../sim/types';
 import type { Cfg, Person } from './session';
 import { refit } from './worldEdit';
 
-/** 세부 설정에서 보고 있는 나라, 묶음, 지휘관, 사단 */
-export const view = { tab: 0, sec: 'army', seat: 0, plat: 0 };
+/** 세부 설정에서 보고 있는 나라, 묶음, 지휘관, 사단. span과 who는 무작위로 바꿀 범위 */
+export const view = { tab: 0, sec: 'army', seat: 0, plat: 0, span: 'all', who: 'all' };
+const PARTS = ['all', 'army', 'nation', 'seat', 'plat'];
+/** 무작위 단추의 내용: 종류.묶음.씨앗. 씨앗이 없으면 새로 뽑는다. */
+function luck(arg: string) {
+  const [k, part = 'all', seed] = arg.split('.');
+  return LUCKS.some((l) => l.id === k) && PARTS.includes(part) ? { k: k as Luck, part: part as Part, s: { rng: seed ? Number(seed) | 0 : (Math.random() * 2 ** 31) | 0 } } : null;
+}
 /** 편제를 한꺼번에 바꾼다. 전체 사단 수와 기갑사단 수는 그대로 둔다. */
 const preset = (army: Unit[], p: Preset): Unit[] => fill(p, army.reduce((a, u) => a + u.n, 0), army.filter(isArmor).reduce((a, u) => a + u.n, 0));
 export const isPreset = (army: Unit[], p: Preset) => JSON.stringify(preset(army, p)) === JSON.stringify(army);
@@ -20,7 +27,7 @@ export const tidyQuick = (x: unknown, c: Cfg): QuickRules | null => { const r = 
 export const newSeat = (): SeatRules => ({ lv: -1, aggr: -1, loyal: -1, skill: -1 });
 
 /** 화면만 바꾸는 단추. 남에게 보내지 않는다. */
-export const onlyView = (v: string) => /^(tab|sec|seat|plat)=/.test(v);
+export const onlyView = (v: string) => /^(tab|sec|seat|plat|span|who)=/.test(v);
 /** 이 사람이 i번 나라를 고칠 수 있는지. 각자 짜기에서는 그 나라에 앉은 사람이 고치고, 빈 나라는 방장이 맡는다. */
 export function mayNation(c: Cfg, people: Person[], id: string, i: number): boolean {
   const me = people.find((p) => p.id === id);
@@ -33,7 +40,7 @@ export function mayEdit(c: Cfg, people: Person[], id: string, v: string): boolea
   const m = /^(\d)\.(\w+)/.exec(v), host = !!people.find((p) => p.id === id)?.host;
   if (onlyView(v) || /:(?!-?\d+$)/.test(v)) return false; // 늘리고 줄이는 단추에는 숫자만 온다
   // 남의 나라까지 바뀌는 단추는 방장이 혼자 짤 때만 쓴다.
-  if (m ? m[2] === 'same' : v === 'off') return c.custom && host && !c.share;
+  if (m ? m[2] === 'same' : v === 'off' || v.startsWith('rnd=')) return c.custom && host && !c.share;
   return m ? mayNation(c, people, id, Number(m[1])) : c.custom && host;
 }
 
@@ -55,8 +62,13 @@ export function editRules(c: Cfg, v: string): { rules: Rules | null } | null {
   const cut = v.search(/[:=]/), rel = v[cut] === ':', path = cut < 0 ? v : v.slice(0, cut), arg = cut < 0 ? '' : v.slice(cut + 1), by = Number(arg);
   if (path === 'tab') { view.tab = by; view.seat = view.plat = 0; return null; }
   if (path === 'sec') { view.sec = arg; return null; }
+  if (path === 'span' || path === 'who') { view[path] = arg; return null; }
   if (path === 'seat' || path === 'plat') { view[path] = by; return null; }
   const R = structuredClone(rulesOf(c)), [i, k, u, ...rest] = path.split('.');
+  if (path === 'rnd' || k === 'rnd') {
+    const q = luck(arg), only = path === 'rnd' ? -1 : Number(i);
+    return q && only < R.nations.length ? { rules: tidyRules(rollRules(q.s, q.k, q.part, R, baseRules(c.mode, c.world), only), c) } : null;
+  }
   if (path === 'days' || path === 'raids' || path === 'shell' || path === 'men' || path === 'time') R[path] = rel ? R[path] + by : by;
   else {
     const n = R.nations[Number(i)], t = n?.army[Number(u)];
@@ -84,6 +96,10 @@ export function editQuick(c: Cfg, v: string): { qrules: QuickRules | null } {
   if (v === 'off') return { qrules: null };
   const cut = v.search(/[:=]/), rel = v[cut] === ':', path = cut < 0 ? v : v.slice(0, cut), arg = cut < 0 ? '' : v.slice(cut + 1), by = Number(arg);
   const R = structuredClone(quickOf(c)), [i, k, ...rest] = path.split('.'), s = R.sides[Number(i)];
+  if (path === 'rnd' || k === 'rnd') {
+    const q = luck(arg);
+    return { qrules: tidyQuick(q && (path === 'rnd' || s) ? rollQuick(q.s, q.k, R, baseQuick(c.tac, c.attacker), c.tac, c.attacker, path === 'rnd' ? -1 : Number(i)) : R, c) };
+  }
   if (path === 'time' || path === 'trench') R[path] += by;
   else if (path === 'night') R.night = by === 1;
   else if (s && k === 'p') s.plat = editPlatoon(s.plat, rest, rel, arg);

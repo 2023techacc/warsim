@@ -1,7 +1,8 @@
-import { tankOk } from '../sim/bridge';
+import { baseQuick, tankOk } from '../sim/bridge';
+import { LUCKS, grade, tacPower, warPower } from '../sim/chance';
 import { LEVELS, modeWith } from '../sim/modes';
 import { JOBS, MEN_MAX, PLATOONS, SQUAD_MAX, stdPlatoon } from '../sim/platoon';
-import { ALL_RANGE, DIV_MAX, KIND_NAME, PCT_RANGE, PRESETS, TPL_MAX, UNIT_MAX, armyCount, divKinds, kindOfTpl, tplStats } from '../sim/rules';
+import { baseRules, ALL_RANGE, DIV_MAX, KIND_NAME, PCT_RANGE, PRESETS, TPL_MAX, UNIT_MAX, armyCount, divKinds, kindOfTpl, tplStats } from '../sim/rules';
 import { josa } from '../sim/text';
 import type { NationRules, PlatoonRules, Tpl, Unit } from '../sim/types';
 import { isPreset, newSeat, quickOf, rulesOf, view } from './rulesEdit';
@@ -26,6 +27,17 @@ const wrap = (who: Who, on: boolean, set: string, body: string, i: number, name:
 const shown = (who: Who) => (who.can.includes(view.tab) ? view.tab : who.can[0]);
 const nats = (who: Who, names: string[], i: number) => `<div class="chips fit nat">${who.can.map((q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${names[q]}</button>`).join('')}</div>`;
 
+/** 무작위로 채우는 단추. 나라가 하나뿐이거나 각자 짤 때는 그 나라만 바꾼다. */
+function random(set: string, who: Who, i: number, name: string, secs: [string, string][], power: string): string {
+  const many = who.can.length > 1 && !who.share, one = !many || view.who === 'one', span = secs.length ? view.span : 'all', part = span === 'all' ? 'all' : view.sec;
+  const list = LUCKS.filter((l) => !one || l.id !== 'twin');
+  return `<div class="tpl luck"><h4>랜덤으로 채우기</h4>
+    ${many ? btns('rule', [['who=all', '모두', !one], ['who=one', `${name}만`, one]]) : ''}
+    ${secs.length ? btns('rule', [['span=all', '편제, 나라, 지휘관, 소대 전부', span === 'all'], ['span=sec', `지금 보는 ${secs.find(([k]) => k === view.sec)?.[1]}만`, span !== 'all']]) : ''}
+    <div class="lucks">${list.map((l) => `<button type="button" data-set="${set}" data-v="${one ? `${i}.` : ''}rnd=${l.id}.${part}"><b>${l.name}</b><span>${l.desc}</span></button>`).join('')}</div>
+    <p class="note">누를 때마다 새로 뽑습니다. 기본값과 견준 세기: ${power}. 봇 난이도는 빼고 어림한 것입니다.</p></div>`;
+}
+const SECS: [string, string][] = [['army', '편제'], ['nation', '나라'], ['seat', '지휘관'], ['plat', '소대']];
 /** 소대 편집. 전쟁의 사단과 바로 전투가 함께 쓴다. */
 function platoon(set: string, key: string, plat: PlatoonRules | undefined, up: string): string {
   const p = plat ?? stdPlatoon(), now = JSON.stringify(p.squads.map((q) => [q.men, q.job]));
@@ -43,7 +55,7 @@ const divNames = (n: NationRules) => divKinds(n).map((k, i) => `제${i + 1}${{ i
 
 export function rulesForm(c: Cfg, who: Who): string {
   if (!who.can.length) return '';
-  const R = rulesOf(c), m = modeWith(c.mode, c.world);
+  const R = rulesOf(c), m = modeWith(c.mode, c.world), base = baseRules(c.mode, c.world);
   const i = shown(who), n = R.nations[i], total = armyCount(n), full = total >= DIV_MAX, names = divNames(n);
   const unit = (t: Unit, k: number) => {
     const s = tplStats(t), key = `${i}.u.${k}`;
@@ -78,8 +90,9 @@ export function rulesForm(c: Cfg, who: Who): string {
   const sec = ({ army, nation, seat, plat } as Record<string, () => string>)[view.sec] ?? army;
   return wrap(who, !!c.rules, 'rule', `${!who.host ? '' : `${step('rule', '전쟁 기간', `${R.days}일`, 'days', 2, R.days <= 2, R.days >= 120)}
     ${pickOne('rule', '습격과 매복', RAIDS, R.raids, 'raids')}${pct('rule', '지도 포격 세기', R.shell, 'shell', 25, ALL_RANGE.shell)}${pct('rule', '전투 예비대', R.men, 'men', 25, ALL_RANGE.men)}${pct('rule', '전투 제한 시간', R.time, 'time', 25, ALL_RANGE.time)}`}
+    ${random('rule', who, i, m.nations[i].short, SECS, R.nations.map((x, k) => `${m.nations[k].short} ${grade(warPower(x) - warPower(base.nations[k]))}`).join(', '))}
     ${nats(who, m.nations.map((x) => x.short), i)}
-    <div class="secs">${[['army', '편제'], ['nation', '나라'], ['seat', '지휘관'], ['plat', '소대']].map(([k, x]) => `<button type="button" data-set="rule" data-v="sec=${k}" ${press(view.sec === k)}>${x}</button>`).join('')}</div>
+    <div class="secs">${SECS.map(([k, x]) => `<button type="button" data-set="rule" data-v="sec=${k}" ${press(view.sec === k)}>${x}</button>`).join('')}</div>
     ${sec()}`, i, m.nations[i].short, `<button type="button" data-set="rule" data-v="${i}.same">모든 나라를 ${josa(m.nations[i].short, '과')} 똑같이</button>`);
 }
 export function quickRulesForm(c: Cfg, who: Who): string {
@@ -87,6 +100,7 @@ export function quickRulesForm(c: Cfg, who: Who): string {
   const R = quickOf(c), i = shown(who), s = R.sides[i];
   return wrap(who, !!c.qrules, 'qrule', `${!who.host ? '' : `${step('qrule', '제한 시간', `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ''}`, 'time', 30, R.time <= 60, R.time >= 900)}
     ${pct('qrule', '참호', R.trench, 'trench', 10, [0, 100])}${pickOne('qrule', '시간대', ['낮', '밤'], Number(R.night), 'night')}`}
+    ${random('qrule', who, i, SIDES[i], [], R.sides.map((x, k) => `${SIDES[k]} ${grade(tacPower(x) - tacPower(baseQuick(c.tac, c.attacker).sides[k]))}`).join(', '))}
     ${nats(who, SIDES, i)}
     ${lvPick('qrule', '이 편 봇의 난이도', s.bot, `${i}.bot`, '위 설정 따름')}
     ${step('qrule', '예비대', `${s.tickets}명`, `${i}.tickets`, 5, s.tickets <= 0, s.tickets >= 300)}

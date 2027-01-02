@@ -244,7 +244,7 @@ var PLATOONS = [
 	}
 ];
 var num$1 = (v, lo, hi, or) => typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or;
-var level$1 = (v) => num$1(v, -1, 3, -1);
+var level$2 = (v) => num$1(v, -1, 3, -1);
 var list = (v) => Array.isArray(v) ? v : [];
 function cleanSquad(x, d) {
 	const o = x ?? {}, raw = list(o.men);
@@ -256,7 +256,7 @@ function cleanSquad(x, d) {
 	});
 	if (left === 8) men[0] = 1;
 	return {
-		lv: level$1(o.lv),
+		lv: level$2(o.lv),
 		men,
 		job: num$1(o.job, 0, 3, 0)
 	};
@@ -266,7 +266,7 @@ function cleanPlatoon(x) {
 	if (!x || typeof x !== "object") return void 0;
 	const o = x, std = stdPlatoon(), raw = list(o.squads).slice(0, 4);
 	const p = {
-		lv: level$1(o.lv),
+		lv: level$2(o.lv),
 		squads: raw.length ? raw.map((q, i) => cleanSquad(q, std.squads[i % 3])) : std.squads
 	};
 	return JSON.stringify(p) === JSON.stringify(std) ? void 0 : p;
@@ -274,7 +274,7 @@ function cleanPlatoon(x) {
 function cleanSeat(x) {
 	if (!x || typeof x !== "object") return void 0;
 	const o = x, s = {
-		lv: level$1(o.lv),
+		lv: level$2(o.lv),
 		aggr: num$1(o.aggr, -1, 100, -1),
 		loyal: num$1(o.loyal, -1, 100, -1),
 		skill: num$1(o.skill, -1, 100, -1)
@@ -1285,12 +1285,12 @@ function splitCities(cs, n, s) {
 		cap
 	};
 }
-var int = (v, lo, hi, or) => Number.isInteger(v) && v >= lo && v <= hi ? v : or;
+var int$1 = (v, lo, hi, or) => Number.isInteger(v) && v >= lo && v <= hi ? v : or;
 /** 저장했거나 남이 보낸 구성을 다듬는다. 도시 수가 지도와 안 맞으면 새로 나눈다. */
 function fitWorld(x, provs) {
 	const o = x ?? {}, cs = citiesOf(provs), arr = (v) => Array.isArray(v) ? v : [];
 	const n = Math.max(2, Math.min(6, cs.length, arr(o.cap).length || 2));
-	let own = arr(o.own).map((v) => int(v, 0, n - 1, -1)), cap = arr(o.cap).slice(0, n).map((v) => int(v, 0, cs.length - 1, -1));
+	let own = arr(o.own).map((v) => int$1(v, 0, n - 1, -1)), cap = arr(o.cap).slice(0, n).map((v) => int$1(v, 0, cs.length - 1, -1));
 	if (own.length !== cs.length || own.includes(-1) || cap.length !== n || cap.some((c, i) => own[c] !== i)) {
 		const was = new Set(provs.map((p) => p.home));
 		if (was.size === n && [...was].every((h) => h < n && cs.some((c) => c.capital && c.home === h))) {
@@ -1298,8 +1298,8 @@ function fitWorld(x, provs) {
 			cap = Array.from({ length: n }, (_, i) => cs.findIndex((c) => c.capital && c.home === i));
 		} else ({own, cap} = splitCities(cs, n));
 	}
-	let ally = int(o.ally, 2, n, 0);
-	const team = Array.from({ length: n }, (_, i) => ally ? int(arr(o.team)[i], 0, ally - 1, -1) : -1);
+	let ally = int$1(o.ally, 2, n, 0);
+	const team = Array.from({ length: n }, (_, i) => ally ? int$1(arr(o.team)[i], 0, ally - 1, -1) : -1);
 	if (ally && new Set(teamsOf({
 		own,
 		cap,
@@ -11949,7 +11949,7 @@ function minimap(c, b, hu, pin = null, view = null) {
 	}
 }
 // src/tac/places.ts
-var T = 11;
+var T$1 = 11;
 /** 장소를 짓는 도구. 좌표는 거점 한가운데가 0이고 dx, dy로 뒤집힌다. 상자는 모두 가운데 좌표로 놓는다. */
 var Site = class {
 	f;
@@ -12044,11 +12044,11 @@ var Site = class {
 				x: p,
 				y: fixed,
 				w: q - p,
-				h: T
+				h: T$1
 			} : {
 				x: fixed,
 				y: p,
-				w: T,
+				w: T$1,
 				h: q - p
 			});
 			if (door) {
@@ -12057,9 +12057,9 @@ var Site = class {
 			} else put(a, z);
 		};
 		run(true, b.y, b.x, b.x + w, D.includes("N"));
-		run(true, b.y + h - T, b.x, b.x + w, D.includes("S"));
+		run(true, b.y + h - T$1, b.x, b.x + w, D.includes("S"));
 		run(false, b.x, b.y, b.y + h, D.includes("W"));
-		run(false, b.x + w - T, b.y, b.y + h, D.includes("E"));
+		run(false, b.x + w - T$1, b.y, b.y + h, D.includes("E"));
 	}
 	/** 전장을 위아래로 가로지르는 길이나 개울. 가로 폭만큼 비워 둔다. */
 	cross(w) {
@@ -15132,7 +15132,7 @@ var Battle = class {
 	}
 };
 // src/sim/campaign.ts
-var PARTS = [
+var PARTS$1 = [
 	{
 		from: 1,
 		name: "1부 국경의 병사",
@@ -15154,7 +15154,7 @@ var PARTS = [
 		rank: "총사령관"
 	}
 ];
-var partOf = (step) => PARTS.filter((p) => p.from <= step).at(-1);
+var partOf = (step) => PARTS$1.filter((p) => p.from <= step).at(-1);
 var gap = (M, a, b) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
 /** 그 나라 도시를 상대 땅에 가까운 차례로. 수도는 뺀다. */
 function cities(S, M, side) {
@@ -15948,7 +15948,7 @@ function editCamp(v, cmd) {
 			v.part = -1;
 			return;
 		case "part": {
-			const i = Number(a), f = MISSIONS.filter((m) => PARTS.indexOf(partOf(m.step)) === i && isOpen(v.c, m));
+			const i = Number(a), f = MISSIONS.filter((m) => PARTS$1.indexOf(partOf(m.step)) === i && isOpen(v.c, m));
 			if (f.length) {
 				v.part = i;
 				if (!f.includes(current(v))) v.sel = (f.find((m) => !v.c.done[m.id]) ?? f[0]).id;
@@ -15998,10 +15998,10 @@ var stars = (n, all = 3) => `<span class="st" role="img" aria-label="별 ${all}�
 var goals = (m) => ["임무 완수", ...m.bonus.map(bonusText)];
 var kindOf = (m) => m.t === "battle" ? `전투, ${KINDS[m.kind].name} ${m.atk ? m.kind === "control" ? "" : "공격" : "방어"}`.trim() + `, ${TERRAIN_NAME[m.terrain]}` : `지도, ${m.role === "D" ? "사단장" : m.role === "C" ? "군단장" : "총사령관"}`;
 function campForm(v) {
-	const c = v.c, m = current(v), step = stepOf(c), part = v.part >= 0 ? v.part : PARTS.indexOf(partOf(m.step)), have = earned(c) - spent(c), perks = perksFor(c, m);
-	const list = MISSIONS.filter((x) => PARTS.indexOf(partOf(x.step)) === part), fork = MISSIONS.filter((x) => x.step === m.step).length > 1, d = c.done[m.id];
+	const c = v.c, m = current(v), step = stepOf(c), part = v.part >= 0 ? v.part : PARTS$1.indexOf(partOf(m.step)), have = earned(c) - spent(c), perks = perksFor(c, m);
+	const list = MISSIONS.filter((x) => PARTS$1.indexOf(partOf(x.step)) === part), fork = MISSIONS.filter((x) => x.step === m.step).length > 1, d = c.done[m.id];
 	return `${step > LAST ? "<div class=\"ops\"><b>전쟁이 끝났습니다</b><p>이병은 총사령관이 되어 돌아왔습니다. 남은 별을 모으거나 난이도를 올려 다시 싸울 수 있습니다.</p></div>" : ""}
-    <div class="parts">${PARTS.map((p, i) => `<button type="button" data-set="camp" data-v="part:${i}" ${press(i === part)}${p.from > step ? " disabled" : ""}>${p.name.slice(0, 2)}<small>${p.rank}</small></button>`).join("")}</div>
+    <div class="parts">${PARTS$1.map((p, i) => `<button type="button" data-set="camp" data-v="part:${i}" ${press(i === part)}${p.from > step ? " disabled" : ""}>${p.name.slice(0, 2)}<small>${p.rank}</small></button>`).join("")}</div>
     <div class="missions">${list.map((x) => {
 		const on = isOpen(c, x);
 		return `<button type="button" data-set="camp" data-v="sel:${x.id}" ${press(x === m)}${on ? "" : " disabled"}><b>${x.step}</b><span>${on ? x.name : "아직 모르는 임무"}</span>${on ? stars(starsOf(c, x.id)) : ""}</button>`;
@@ -17154,7 +17154,7 @@ var fightNote = (S, d) => {
 };
 // src/ui/codex.ts
 /** 그림 한 장의 크기 */
-var W$1 = 320, H$1 = 180, R = 2;
+var W$2 = 320, H$1 = 180, R = 2;
 var CX = 300, CY = 200;
 function paintScene(c, q) {
 	const f = {
@@ -17207,7 +17207,7 @@ function paintScene(c, q) {
 		y: CY,
 		z: q.z ?? 1.5,
 		shake: 0
-	}, W$1, H$1, R, null, q.own ? 0 : -1, null, q.own ? null : away);
+	}, W$2, H$1, R, null, q.own ? 0 : -1, null, q.own ? null : away);
 }
 var wall = (kind, x, y, w, h) => (f) => {
 	f.walls.push({
@@ -18110,12 +18110,12 @@ function paintShot(c, q) {
 		t: .35
 	});
 	const at = q.set(S, M, v), p = typeof at === "number" ? M.provs[at] : at;
-	c.width = W$1 * R;
+	c.width = W$2 * R;
 	c.height = 360;
-	v.cv.width = W$1 * R;
+	v.cv.width = W$2 * R;
 	v.cv.height = 360;
 	Object.assign(v, {
-		W: W$1,
+		W: W$2,
 		H: H$1,
 		dpr: R,
 		z: q.z ?? 1.15,
@@ -18129,7 +18129,7 @@ function paintShot(c, q) {
 /** 전투 종류는 전장 전체를 작은 지도로 보여 준다. */
 function paintKind(c, k) {
 	const t = quickSetup(k, k === "control" ? "plain" : k === "ambush" ? "forest" : "plain", 0, 5, [0, 0]), m = document.createElement("canvas");
-	m.width = W$1 * R;
+	m.width = W$2 * R;
 	minimap(m, new Battle(t), -1);
 	const s = Math.max(c.width / m.width, c.height / m.height);
 	c.getContext("2d").drawImage(m, (c.width - m.width * s) / 2, (c.height - m.height * s) / 2, m.width * s, m.height * s);
@@ -18138,7 +18138,7 @@ function paintKind(c, k) {
 var pictured = (id) => id in SCENES || id in SHOTS || id.startsWith("k-");
 function paint(c) {
 	const id = c.dataset.pic;
-	c.width = W$1 * R;
+	c.width = W$2 * R;
 	c.height = 360;
 	if (SCENES[id]) paintScene(c, SCENES[id]);
 	else if (SHOTS[id]) paintShot(c, SHOTS[id]);
@@ -19007,6 +19007,378 @@ function openWatch(root, ses, b, s, close) {
 		battle: b
 	};
 }
+// src/sim/chance.ts
+var LUCKS = [
+	{
+		id: "even",
+		name: "밸런스 랜덤",
+		desc: "저마다 다르지만 힘은 비슷합니다."
+	},
+	{
+		id: "twin",
+		name: "똑같이 랜덤",
+		desc: "아무 숫자나 뽑아 모두에게 똑같이 줍니다."
+	},
+	{
+		id: "mild",
+		name: "살짝 랜덤",
+		desc: "기본값에서 조금씩만 달라집니다."
+	},
+	{
+		id: "wild",
+		name: "완전 랜덤",
+		desc: "난이도까지 아무 숫자나 나옵니다. 한쪽이 크게 불리할 수 있습니다."
+	}
+];
+/**
+* 무작위 설정끼리 봇을 붙인 결과(전쟁 1만 2천 판, 전투 9백 판)에 맞춘 값이다. 두 나라의 차이가 1이면 이길 확률이 73%, 2면 88%쯤 된다.
+* 봇 난이도는 넣지 않았고, 시작 참호는 승패에 거의 영향이 없어 뺐다.
+*/
+var W$1 = {
+	mass: 7.92,
+	prod: .74,
+	stock: .14,
+	air: .15,
+	atk: 2.95,
+	def: 2.38,
+	speed: 4.54,
+	heal: 2.77,
+	org: 3.47,
+	fill: 4.22,
+	skill: 1.74,
+	fast: 1.65
+};
+function warPower(n) {
+	const N = armyCount(n), sum = (i) => n.army.reduce((a, u) => a + u.n * tplCap(u)[i], 0), mean = .57 + (n.staff - 1) * .25;
+	let skill = 0;
+	for (let i = 3; i < 3 + N; i++) {
+		const own = n.seats[i]?.skill ?? -1;
+		skill += own >= 0 ? own / 100 : mean;
+	}
+	const ln = (v) => Math.log(v / 100);
+	return W$1.mass * Math.log(sum(0) + 1.41 * sum(1) + 2.1 * sum(2) + 44 * N) + W$1.prod * Math.log(n.prod / 100 + .018) + W$1.stock * n.stock + W$1.air * n.air + W$1.atk * ln(n.atk) + W$1.def * ln(n.def) + W$1.speed * ln(n.speed) + W$1.heal * Math.log(n.heal / 100 + .018) + W$1.org * n.org / 100 + W$1.fill * ln(n.fill) + W$1.skill * skill / N + W$1.fast * n.army.reduce((a, u) => a + (u.arm >= 4 ? u.n : 0), 0) / N;
+}
+var T = {
+	tickets: 4.97,
+	tanks: .64,
+	strikes: .07,
+	shells: .03,
+	skill: .76,
+	hp: 5.43,
+	wait: -.82,
+	men: 6.39,
+	mg: -.3,
+	at: .33,
+	mortar: 1.49
+};
+var menOf = (p) => (p ?? stdPlatoon()).squads.reduce((a, q) => a.map((v, i) => v + q.men[i]), [
+	0,
+	0,
+	0,
+	0
+]);
+/** 소대의 머릿수와 병과가 전투에 주는 힘 */
+function platPower(p, tickets = 46) {
+	const m = menOf(p), n = m.reduce((a, b) => a + b, 0);
+	return T.men * Math.log(n) + T.tickets * Math.log(tickets + 24 + n) + (T.mg * m[1] + T.at * m[2] + T.mortar * m[3]) / n;
+}
+var tacPower = (q) => platPower(q.plat, q.tickets) + T.tanks * q.tanks + T.strikes * q.strikes + T.shells * q.shells + T.skill * q.skill + T.hp * Math.log(q.hp / 100) + T.wait * Math.log(Math.max(5, q.wait) / 100);
+/** 기본값과 견준 세기. 봇 난이도는 빼고 본다. */
+var grade = (d) => d < -2 ? "매우 약함" : d < -.7 ? "약함" : d <= .7 ? "보통" : d <= 2 ? "강함" : "매우 강함";
+var int = (s, lo, hi, by = 1) => lo + by * Math.floor(rand(s) * (Math.floor((hi - lo) / by) + 1));
+/** 반으로 주는 것과 두 배가 되는 것이 비슷하게 나온다. */
+var ratio = (s, lo, hi, by = 5) => Math.round(lo * (hi / lo) ** rand(s) / by) * by;
+var level$1 = (s) => int(s, 0, 3);
+var clip = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function army(s, k, base) {
+	if (k === "mild") {
+		const out = base.map((u) => ({
+			inf: clip(u.inf + int(s, -1, 1), 2, TPL_MAX.inf),
+			arm: clip(u.arm + int(s, -1, 1), 0, TPL_MAX.arm),
+			art: clip(u.art + int(s, -1, 1), 0, TPL_MAX.art),
+			n: Math.max(0, u.n + int(s, -1, 1))
+		}));
+		if (!armyCount({ army: out })) out[0].n = 1;
+		return out;
+	}
+	const wild = k !== "even", was = armyCount({ army: base }), all = wild ? int(s, 1, 20) : clip(Math.round(was * (.65 + rand(s) * .85)), Math.min(2, was), 20), kinds = int(s, 1, Math.min(wild ? 5 : 4, all));
+	const out = Array.from({ length: kinds }, () => ({
+		inf: int(s, wild ? 1 : 3, TPL_MAX.inf),
+		arm: int(s, 0, TPL_MAX.arm),
+		art: int(s, 0, TPL_MAX.art),
+		n: 1
+	}));
+	for (let i = kinds; i < all; i++) out[int(s, 0, kinds - 1)].n++;
+	return out;
+}
+function nums(s, k, b) {
+	const R = PCT_RANGE;
+	if (k === "mild") {
+		const near = (v, [lo, hi], d = 15) => clip(v + int(s, -d, d, 5), lo, hi);
+		return {
+			prod: near(b.prod, [0, 1e3], 25),
+			stock: b.stock,
+			air: clip(b.air + int(s, -1, 1), 0, 6),
+			staff: b.staff,
+			bot: b.bot,
+			atk: near(b.atk, R.atk),
+			def: near(b.def, R.def),
+			speed: near(b.speed, R.speed, 10),
+			heal: near(b.heal, R.heal),
+			org: near(b.org, R.org, 10),
+			fill: near(b.fill, R.fill, 10),
+			dig: near(b.dig, R.dig),
+			hp: near(b.hp, R.hp),
+			wait: near(b.wait, R.wait)
+		};
+	}
+	if (k === "even") return {
+		prod: ratio(s, 50, 250, 10),
+		stock: int(s, 0, 2),
+		air: int(s, 0, 5),
+		staff: int(s, 0, 2),
+		bot: -1,
+		atk: ratio(s, 70, 150),
+		def: ratio(s, 70, 150),
+		speed: ratio(s, 80, 125),
+		heal: ratio(s, 60, 180),
+		org: int(s, 70, 100, 5),
+		fill: ratio(s, 70, 130),
+		dig: int(s, 0, 80, 10),
+		hp: 100,
+		wait: ratio(s, 60, 170)
+	};
+	return {
+		prod: ratio(s, 10, 1e3, 10),
+		stock: int(s, 0, 2),
+		air: int(s, 0, 6),
+		staff: int(s, 0, 2),
+		bot: level$1(s),
+		atk: ratio(s, ...R.atk),
+		def: ratio(s, ...R.def),
+		speed: ratio(s, ...R.speed),
+		heal: int(s, ...R.heal, 5),
+		org: int(s, ...R.org, 5),
+		fill: ratio(s, ...R.fill),
+		dig: int(s, ...R.dig, 5),
+		hp: ratio(s, ...R.hp),
+		wait: int(s, ...R.wait, 5)
+	};
+}
+function seats(s, k, n) {
+	const one = () => k === "mild" ? {
+		lv: -1,
+		aggr: int(s, 40, 65, 5),
+		loyal: int(s, 55, 75, 5),
+		skill: int(s, 50, 65, 5)
+	} : k === "even" ? {
+		lv: -1,
+		aggr: int(s, 10, 95, 5),
+		loyal: int(s, 25, 100, 5),
+		skill: int(s, 15, 100, 5)
+	} : {
+		lv: level$1(s),
+		aggr: int(s, 0, 100, 5),
+		loyal: int(s, 0, 100, 5),
+		skill: int(s, 0, 100, 5)
+	};
+	return Object.fromEntries(Array.from({ length: n }, (_, i) => [i, one()]));
+}
+function squad(s, n, lv) {
+	const men = [
+		0,
+		0,
+		0,
+		0
+	];
+	for (let i = 0; i < n; i++) {
+		const r = rand(s);
+		men[lv ? int(s, 0, 3) : r < .52 ? 0 : r < .72 ? 1 : r < .92 ? 2 : 3]++;
+	}
+	return {
+		lv: lv ? level$1(s) : -1,
+		men,
+		job: int(s, 0, 3)
+	};
+}
+function plat(s, k) {
+	const std = stdPlatoon();
+	if (k === "mild") {
+		for (const q of std.squads) {
+			const a = int(s, 0, 3), b = int(s, 0, 3);
+			if (q.men[a] > 0) {
+				q.men[a]--;
+				q.men[b]++;
+			}
+		}
+		return std;
+	}
+	if (k !== "even") return {
+		lv: level$1(s),
+		squads: Array.from({ length: int(s, 1, 4) }, () => squad(s, int(s, 1, 8), true))
+	};
+	const want = platPower(void 0);
+	let best = std, gap = 1e400;
+	for (let i = 0; i < 40 && gap > .12; i++) {
+		const p = {
+			lv: -1,
+			squads: Array.from({ length: int(s, 2, 4) }, () => squad(s, int(s, 3, 8), false))
+		}, g = Math.abs(platPower(p) - want);
+		if (g < gap) {
+			gap = g;
+			best = p;
+		}
+	}
+	return best;
+}
+/** 한 나라를 뽑는다. now는 지금 값, base는 그 모드의 기본값 */
+function rollNation(s, k, part, now, base) {
+	const has = (p) => part === "all" || part === p;
+	const draw = (on) => {
+		const n = {
+			...on,
+			...has("nation") ? nums(s, k, base) : {},
+			army: has("army") ? army(s, k, base.army) : on.army
+		}, N = armyCount(n);
+		return {
+			...n,
+			seats: has("seat") ? seats(s, k, 3 + N) : on.seats,
+			plats: on.plats
+		};
+	};
+	const plats = (n) => has("plat") ? cleanMap(Array.from({ length: armyCount(n) }, () => plat(s, k)), armyCount(n), cleanPlatoon) : now.plats;
+	if (k === "wild" || k === "twin") {
+		const n = draw(now);
+		return {
+			...n,
+			plats: plats(n)
+		};
+	}
+	const from = {
+		...base,
+		army: has("army") ? base.army : now.army,
+		seats: {}
+	}, want = warPower(from);
+	let best = draw(from), gap = 1e400;
+	for (let i = 0; i < 400 && gap > (k === "even" ? .12 : .4); i++) {
+		const n = draw(from);
+		if (k === "even" && has("nation")) {
+			const k = Math.exp((want - warPower(n)) / (W$1.atk + W$1.def)), to = (v) => clip(Math.round(v * k / 5) * 5, 60, 170);
+			n.atk = to(n.atk);
+			n.def = to(n.def);
+			n.hp = clip(Math.round(100 * (n.wait / 100) ** (-T.wait / T.hp) / 5) * 5, 60, 170);
+		}
+		const g = Math.abs(warPower(n) - want);
+		if (g < gap) {
+			gap = g;
+			best = n;
+		}
+	}
+	const { army: a, seats: q, plats: _, ...num } = best, out = {
+		...now,
+		...has("nation") ? num : {},
+		army: a,
+		seats: has("seat") ? q : now.seats
+	};
+	return {
+		...out,
+		plats: plats(out)
+	};
+}
+/** 나라 여럿을 한꺼번에 뽑는다. only가 있으면 그 나라만 */
+function rollRules(s, k, part, now, base, only = -1) {
+	const one = k === "twin" ? rollNation(s, "wild", part, now.nations[0], base.nations[0]) : null;
+	const keep = {
+		army: ["army"],
+		nation: [
+			"prod",
+			"stock",
+			"air",
+			"staff",
+			"bot",
+			"atk",
+			"def",
+			"speed",
+			"heal",
+			"org",
+			"fill",
+			"dig",
+			"hp",
+			"wait"
+		],
+		seat: ["seats"],
+		plat: ["plats"]
+	};
+	return {
+		...now,
+		nations: now.nations.map((n, i) => {
+			if (only >= 0 && i !== only) return n;
+			if (!one) return rollNation(s, k, part, n, base.nations[i]);
+			return structuredClone(part === "all" ? one : {
+				...n,
+				...Object.fromEntries(keep[part].map((f) => [f, one[f]]))
+			});
+		})
+	};
+}
+function rollQuick(s, k, now, base, kind, attacker, only = -1) {
+	const wild = (b) => ({
+		...b,
+		tickets: ratio(s, 5, 300),
+		tanks: int(s, 0, 6),
+		strikes: int(s, 0, 9),
+		shells: int(s, 0, 9),
+		skill: int(s, 0, 2),
+		bot: level$1(s),
+		hp: ratio(s, ...PCT_RANGE.hp),
+		wait: int(s, ...PCT_RANGE.wait, 5),
+		plat: plat(s, "wild")
+	});
+	const side = (i) => {
+		const b = base.sides[i], tank = tankOk(kind, attacker, i);
+		if (k === "wild" || k === "twin") return wild(b);
+		if (k === "mild") {
+			const near = (v, d, by = 1) => Math.max(0, v + int(s, -d, d, by));
+			return {
+				...b,
+				tickets: near(b.tickets, 5),
+				tanks: near(b.tanks, 1),
+				strikes: near(b.strikes, 1),
+				shells: near(b.shells, 1),
+				hp: near(100, 15, 5),
+				wait: near(100, 15, 5),
+				plat: plat(s, k)
+			};
+		}
+		const want = tacPower(b);
+		let best = b, gap = 1e400;
+		for (let n = 0; n < 300 && gap > .12; n++) {
+			const q = {
+				...b,
+				tickets: Math.round(b.tickets * .45 * (2.2 / .45) ** rand(s)),
+				tanks: tank ? int(s, 0, 4) : 0,
+				strikes: int(s, 0, 4),
+				shells: int(s, 0, 8),
+				skill: int(s, 0, 2),
+				hp: 100,
+				wait: ratio(s, 50, 180),
+				plat: plat(s, k)
+			};
+			q.hp = clip(Math.round(100 * Math.exp((want - tacPower(q)) / T.hp) / 5) * 5, 60, 170);
+			const g = Math.abs(tacPower(q) - want);
+			if (g < gap) {
+				gap = g;
+				best = q;
+			}
+		}
+		return best;
+	};
+	const one = k === "twin" ? side(0) : null;
+	return cleanQuick({
+		...now,
+		sides: now.sides.map((q, i) => only >= 0 && i !== only ? q : one ? structuredClone(one) : side(i))
+	}, kind, attacker);
+}
 // src/ui/worldEdit.ts
 /** 나라 구성 단추 하나를 누른 결과. 글이면 안 되는 까닭이다. */
 function editWorld(c, M, v) {
@@ -19078,13 +19450,31 @@ function refit(c, moved) {
 	} : w).world;
 }
 // src/ui/rulesEdit.ts
-/** 세부 설정에서 보고 있는 나라, 묶음, 지휘관, 사단 */
+/** 세부 설정에서 보고 있는 나라, 묶음, 지휘관, 사단. span과 who는 무작위로 바꿀 범위 */
 var view = {
 	tab: 0,
 	sec: "army",
 	seat: 0,
-	plat: 0
+	plat: 0,
+	span: "all",
+	who: "all"
 };
+var PARTS = [
+	"all",
+	"army",
+	"nation",
+	"seat",
+	"plat"
+];
+/** 무작위 단추의 내용: 종류.묶음.씨앗. 씨앗이 없으면 새로 뽑는다. */
+function luck(arg) {
+	const [k, part = "all", seed] = arg.split(".");
+	return LUCKS.some((l) => l.id === k) && PARTS.includes(part) ? {
+		k,
+		part,
+		s: { rng: seed ? Number(seed) | 0 : Math.random() * 2 ** 31 | 0 }
+	} : null;
+}
 /** 편제를 한꺼번에 바꾼다. 전체 사단 수와 기갑사단 수는 그대로 둔다. */
 var preset = (army, p) => fill(p, army.reduce((a, u) => a + u.n, 0), army.filter(isArmor).reduce((a, u) => a + u.n, 0));
 var isPreset = (army, p) => JSON.stringify(preset(army, p)) === JSON.stringify(army);
@@ -19107,7 +19497,7 @@ var newSeat = () => ({
 	skill: -1
 });
 /** 화면만 바꾸는 단추. 남에게 보내지 않는다. */
-var onlyView = (v) => /^(tab|sec|seat|plat)=/.test(v);
+var onlyView = (v) => /^(tab|sec|seat|plat|span|who)=/.test(v);
 /** 이 사람이 i번 나라를 고칠 수 있는지. 각자 짜기에서는 그 나라에 앉은 사람이 고치고, 빈 나라는 방장이 맡는다. */
 function mayNation(c, people, id, i) {
 	const me = people.find((p) => p.id === id);
@@ -19119,7 +19509,7 @@ function mayNation(c, people, id, i) {
 function mayEdit(c, people, id, v) {
 	const m = /^(\d)\.(\w+)/.exec(v), host = !!people.find((p) => p.id === id)?.host;
 	if (onlyView(v) || /:(?!-?\d+$)/.test(v)) return false;
-	if (m ? m[2] === "same" : v === "off") return c.custom && host && !c.share;
+	if (m ? m[2] === "same" : v === "off" || v.startsWith("rnd=")) return c.custom && host && !c.share;
 	return m ? mayNation(c, people, id, Number(m[1])) : c.custom && host;
 }
 /** 소대 하나를 고친다. path는 lv, preset, add, del.0, q.0.lv, q.0.job, q.0.men.2 가운데 하나 */
@@ -19161,11 +19551,19 @@ function editRules(c, v) {
 		view.sec = arg;
 		return null;
 	}
+	if (path === "span" || path === "who") {
+		view[path] = arg;
+		return null;
+	}
 	if (path === "seat" || path === "plat") {
 		view[path] = by;
 		return null;
 	}
 	const R = structuredClone(rulesOf(c)), [i, k, u, ...rest] = path.split(".");
+	if (path === "rnd" || k === "rnd") {
+		const q = luck(arg), only = path === "rnd" ? -1 : Number(i);
+		return q && only < R.nations.length ? { rules: tidyRules(rollRules(q.s, q.k, q.part, R, baseRules(c.mode, c.world), only), c) } : null;
+	}
 	if (path === "days" || path === "raids" || path === "shell" || path === "men" || path === "time") R[path] = rel ? R[path] + by : by;
 	else {
 		const n = R.nations[Number(i)], t = n?.army[Number(u)];
@@ -19210,6 +19608,10 @@ function editQuick(c, v) {
 	if (v === "off") return { qrules: null };
 	const cut = v.search(/[:=]/), rel = v[cut] === ":", path = cut < 0 ? v : v.slice(0, cut), arg = cut < 0 ? "" : v.slice(cut + 1), by = Number(arg);
 	const R = structuredClone(quickOf(c)), [i, k, ...rest] = path.split("."), s = R.sides[Number(i)];
+	if (path === "rnd" || k === "rnd") {
+		const q = luck(arg);
+		return { qrules: tidyQuick(q && (path === "rnd" || s) ? rollQuick(q.s, q.k, R, baseQuick(c.tac, c.attacker), c.tac, c.attacker, path === "rnd" ? -1 : Number(i)) : R, c) };
+	}
 	if (path === "time" || path === "trench") R[path] += by;
 	else if (path === "night") R.night = by === 1;
 	else if (s && k === "p") s.plat = editPlatoon(s.plat, rest, rel, arg);
@@ -21275,6 +21677,38 @@ var wrap = (who, on, set, body, i, name, same) => `<fieldset class="rules"><lege
 /** 보고 있던 나라를 고칠 수 없으면 고칠 수 있는 첫 나라를 보여 준다. */
 var shown = (who) => who.can.includes(view.tab) ? view.tab : who.can[0];
 var nats = (who, names, i) => `<div class="chips fit nat">${who.can.map((q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${names[q]}</button>`).join("")}</div>`;
+/** 무작위로 채우는 단추. 나라가 하나뿐이거나 각자 짤 때는 그 나라만 바꾼다. */
+function random(set, who, i, name, secs, power) {
+	const many = who.can.length > 1 && !who.share, one = !many || view.who === "one", span = secs.length ? view.span : "all", part = span === "all" ? "all" : view.sec;
+	const list = LUCKS.filter((l) => !one || l.id !== "twin");
+	return `<div class="tpl luck"><h4>랜덤으로 채우기</h4>
+    ${many ? btns("rule", [[
+		"who=all",
+		"모두",
+		!one
+	], [
+		"who=one",
+		`${name}만`,
+		one
+	]]) : ""}
+    ${secs.length ? btns("rule", [[
+		"span=all",
+		"편제, 나라, 지휘관, 소대 전부",
+		span === "all"
+	], [
+		"span=sec",
+		`지금 보는 ${secs.find(([k]) => k === view.sec)?.[1]}만`,
+		span !== "all"
+	]]) : ""}
+    <div class="lucks">${list.map((l) => `<button type="button" data-set="${set}" data-v="${one ? `${i}.` : ""}rnd=${l.id}.${part}"><b>${l.name}</b><span>${l.desc}</span></button>`).join("")}</div>
+    <p class="note">누를 때마다 새로 뽑습니다. 기본값과 견준 세기: ${power}. 봇 난이도는 빼고 어림한 것입니다.</p></div>`;
+}
+var SECS = [
+	["army", "편제"],
+	["nation", "나라"],
+	["seat", "지휘관"],
+	["plat", "소대"]
+];
 /** 소대 편집. 전쟁의 사단과 바로 전투가 함께 쓴다. */
 function platoon(set, key, plat, up) {
 	const p = plat ?? stdPlatoon(), now = JSON.stringify(p.squads.map((q) => [q.men, q.job]));
@@ -21364,7 +21798,7 @@ var divNames = (n) => divKinds(n).map((k, i) => `제${i + 1}${{
 }[k]}사단`);
 function rulesForm(c, who) {
 	if (!who.can.length) return "";
-	const R = rulesOf(c), m = modeWith(c.mode, c.world);
+	const R = rulesOf(c), m = modeWith(c.mode, c.world), base = baseRules(c.mode, c.world);
 	const i = shown(who), n = R.nations[i], total = armyCount(n), full = total >= 20, names = divNames(n);
 	const unit = (t, k) => {
 		const s = tplStats(t), key = `${i}.u.${k}`;
@@ -21413,13 +21847,9 @@ function rulesForm(c, who) {
 	}[view.sec] ?? army;
 	return wrap(who, !!c.rules, "rule", `${!who.host ? "" : `${step("rule", "전쟁 기간", `${R.days}일`, "days", 2, R.days <= 2, R.days >= 120)}
     ${pickOne("rule", "습격과 매복", RAIDS, R.raids, "raids")}${pct("rule", "지도 포격 세기", R.shell, "shell", 25, ALL_RANGE.shell)}${pct("rule", "전투 예비대", R.men, "men", 25, ALL_RANGE.men)}${pct("rule", "전투 제한 시간", R.time, "time", 25, ALL_RANGE.time)}`}
+    ${random("rule", who, i, m.nations[i].short, SECS, R.nations.map((x, k) => `${m.nations[k].short} ${grade(warPower(x) - warPower(base.nations[k]))}`).join(", "))}
     ${nats(who, m.nations.map((x) => x.short), i)}
-    <div class="secs">${[
-		["army", "편제"],
-		["nation", "나라"],
-		["seat", "지휘관"],
-		["plat", "소대"]
-	].map(([k, x]) => `<button type="button" data-set="rule" data-v="sec=${k}" ${press(view.sec === k)}>${x}</button>`).join("")}</div>
+    <div class="secs">${SECS.map(([k, x]) => `<button type="button" data-set="rule" data-v="sec=${k}" ${press(view.sec === k)}>${x}</button>`).join("")}</div>
     ${sec()}`, i, m.nations[i].short, `<button type="button" data-set="rule" data-v="${i}.same">모든 나라를 ${josa(m.nations[i].short, "과")} 똑같이</button>`);
 }
 function quickRulesForm(c, who) {
@@ -21427,6 +21857,7 @@ function quickRulesForm(c, who) {
 	const R = quickOf(c), i = shown(who), s = R.sides[i];
 	return wrap(who, !!c.qrules, "qrule", `${!who.host ? "" : `${step("qrule", "제한 시간", `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ""}`, "time", 30, R.time <= 60, R.time >= 900)}
     ${pct("qrule", "참호", R.trench, "trench", 10, [0, 100])}${pickOne("qrule", "시간대", ["낮", "밤"], Number(R.night), "night")}`}
+    ${random("qrule", who, i, SIDES[i], [], R.sides.map((x, k) => `${SIDES[k]} ${grade(tacPower(x) - tacPower(baseQuick(c.tac, c.attacker).sides[k]))}`).join(", "))}
     ${nats(who, SIDES, i)}
     ${lvPick("qrule", "이 편 봇의 난이도", s.bot, `${i}.bot`, "위 설정 따름")}
     ${step("qrule", "예비대", `${s.tickets}명`, `${i}.tickets`, 5, s.tickets <= 0, s.tickets >= 300)}
@@ -23033,6 +23464,7 @@ legend { margin-bottom: 6px; }
 .nat .n2[aria-pressed=true] { background: #2c7564; color: #fff; } .nat .n3[aria-pressed=true] { background: #7355a6; color: #fff; } .nat .n4[aria-pressed=true] { background: #8a6a10; color: #fff; } .nat .n5[aria-pressed=true] { background: #5d636c; color: #fff; }
 .step { display: flex; align-items: center; gap: 6px; } .step > span { flex: 1; font-size: 15px; } .step > button { width: 38px; padding: 6px 0; text-align: center; } .step > b { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; } .step .chips button { padding: 6px 10px; }
 .tpl { display: grid; gap: 6px; background: var(--od2); border-radius: 6px; padding: 10px 12px; } .tpl h4 { font-size: 15px; margin: 0; display: flex; align-items: center; justify-content: space-between; } .tpl h4 button { min-height: 36px; padding: 4px 10px; font-size: 14px; font-weight: 400; }
+.lucks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .lucks button { display: grid; gap: 2px; align-content: start; text-align: left; padding: 9px 11px; } .lucks b { font-size: 15px; } .lucks span { font-size: 13px; line-height: 1.4; opacity: .82; white-space: normal; }
 .secs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--dark); border-radius: 6px; padding: 4px; } .secs button { background: none; box-shadow: none; padding: 8px 2px; } .secs button[aria-pressed=true] { background: var(--ink); font-weight: 700; }
 .lv { display: grid; gap: 4px; } .lv > span { font-size: 15px; } .lv .chips { gap: 4px; } .lv .chips button { flex: 1 1 auto; padding: 6px 8px; font-size: 15px; } .link { min-height: 0; padding: 2px 8px; font-size: 14px; }
 .sub2 { font-size: 14px; color: var(--dim); margin-top: 4px; }
