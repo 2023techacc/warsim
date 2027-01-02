@@ -238,7 +238,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     if (help && p) {
       const lv = playerLevel(S, p), m = modeOf(S.mode), days = Math.round(S.endHour / 24), hold = m.holdout !== undefined;
       const who = (ally: boolean) => S.names.filter((_, i) => i !== p.side && hostile(S, i, p.side) !== ally).map((x) => x.short).join(', ');
-      const desc = m.id === 'custom' ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ''}` : m.desc;
+      const desc = m.id === 'custom' ? `적은 ${who(false)}입니다.${who(true) ? ` 동맹은 ${who(true)}입니다.` : ''}` : m.desc.replace('14일', `${days}일`);
       const t: Record<Exclude<Role, 'watch'>, string> = {
         soldier: `소속 사단이 교전하면 전투에 들어갈 수 있습니다. ${multi ? '' : '기다리기 지루하면 빨리감기를 쓰거나 '}야간 습격, 보급대 매복 같은 작전에 자원해도 됩니다. 적이 우리 사단을 습격하러 오면 알려 드리니 막으러 나가십시오.`,
         D: '지도에서 지역을 누르면 사단을 움직입니다. 적이 있는 곳으로 가면 공격합니다. 포가 10문 넘으면 이웃한 적을 포격해 참호를 먼저 부술 수 있습니다. 교전 중에는 직접 최전선에 나갈 수도 있습니다.',

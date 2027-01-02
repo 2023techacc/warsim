@@ -1,4 +1,4 @@
-import type { BotLevel, ModeId, ShapeId, World } from './types';
+import type { BotLevel, MapSize, ModeId, ShapeId, World } from './types';
 import { teamsOf } from './world';
 
 export interface NationDef { name: string; short: string; divs: number }
@@ -26,12 +26,24 @@ export const MODES: Mode[] = [
 /** 지도 위에서 나라를 직접 나누는 모드. 나라와 편은 World가 정한다. */
 export const CUSTOM: Mode = { id: 'custom', name: '직접 구성', desc: '도시마다 나라를 배정하고 수도를 정한 뒤, 모두 적으로 싸울지 동맹을 맺을지 고릅니다.', shapes: [...TWO, 'island', 'horseshoe', 'peninsula', 'plateau', 'giant', 'twoisles', 'tri', 'tribay', 'quad', 'quadsea', 'wild'], nations: [{ ...VEL, divs: 8 }, { ...KAR, divs: 8 }], team: [0, 1], days: 40 };
 export const modeOf = (id: ModeId) => (id === 'custom' ? CUSTOM : MODES.find((m) => m.id === id) ?? MODES[0]);
-/** 직접 짠 구성까지 반영한 모드. 사단은 도시가 많은 나라에 더 준다. */
-export function modeWith(id: ModeId, w?: World | null): Mode {
-  const m = modeOf(id);
-  if (id !== 'custom' || !w) return m;
-  const n = w.cap.length, all = [16, 18, 20, 22, 24][n - 2];
-  return { ...m, team: teamsOf(w), days: [40, 45, 50, 50, 50][n - 2], nations: w.cap.map((_, i) => ({ ...NATIONS[i], divs: Math.max(3, Math.min(12, Math.round(all * (0.4 / n + (0.6 * w.own.filter((o) => o === i).length) / w.own.length)))) })) };
+export interface SizeDef { name: string; /** 칸 수 */ cols: number; rows: number; /** 도시, 사단, 전쟁 기간을 보통의 몇 배로 할지 */ city: number; divs: number; days: number }
+export const SIZES: SizeDef[] = [
+  { name: '작게', cols: 9, rows: 6, city: 0.7, divs: 0.7, days: 0.75 },
+  { name: '보통', cols: 12, rows: 7, city: 1, divs: 1, days: 1 },
+  { name: '크게', cols: 16, rows: 9, city: 1.5, divs: 1.5, days: 1.25 },
+  { name: '아주 크게', cols: 20, rows: 11, city: 2.2, divs: 2, days: 1.5 },
+];
+/** 크기를 고를 수 있는 지도 */
+export const WILD: Partial<Record<ShapeId, number>> = { wild: 2, wild3: 3, wild4: 4 };
+/** 무작위 지도가 아니면 언제나 보통이다. */
+export const cleanSize = (v: unknown, shape: ShapeId): MapSize => (WILD[shape] && (v === 0 || v === 2 || v === 3) ? v : 1);
+/** 직접 짠 구성과 지도 크기까지 반영한 모드. 사단은 도시가 많은 나라에 더 준다. */
+export function modeWith(id: ModeId, w?: World | null, size: MapSize = 1): Mode {
+  const m = modeOf(id), z = SIZES[size], own = id === 'custom' && w;
+  if (!own && size === 1) return m;
+  const n = own ? w.cap.length : 0, all = own ? [16, 18, 20, 22, 24][n - 2] : 0, days = Math.round((own ? [40, 45, 50, 50, 50][n - 2] : m.days) * (m.holdout !== undefined && size > 1 ? z.days ** 1.8 : z.days)); // 침공은 먼 길을 걸어야 하는 쪽에 시간을 더 준다
+  const nations = own ? w.cap.map((_, i) => ({ ...NATIONS[i], divs: all * (0.4 / n + (0.6 * w.own.filter((o) => o === i).length) / w.own.length) })) : m.nations;
+  return { ...m, ...(own ? { team: teamsOf(w) } : {}), desc: m.desc.replace('14일', `${days}일`), days, nations: nations.map((x) => ({ ...x, divs: Math.max(3, Math.min(size > 1 ? 20 : 12, Math.round(x.divs * z.divs))) })) };
 }
 export const SHAPES: Record<ShapeId, { name: string; desc: string }> = {
   continent: { name: '대륙', desc: '고른 지형' },

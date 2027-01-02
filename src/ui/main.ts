@@ -1,15 +1,15 @@
 import './style.css';
 import { clock, upgrade } from '../sim/engine';
 import { makeMap } from '../sim/map';
-import { CUSTOM, modeWith } from '../sim/modes';
-import type { BotLevel, ModeId, ShapeId, State, Terrain } from '../sim/types';
+import { CUSTOM, cleanSize, modeWith } from '../sim/modes';
+import type { BotLevel, MapSize, ModeId, ShapeId, State, Terrain } from '../sim/types';
 import { cleanCode, steadyClock } from '../net/link';
 import { openBattle } from '../tac/game';
 import { openWatch } from '../tac/watch';
 import type { TacKind, TSide } from '../tac/types';
 import { Session, newCfg, type Cfg, type Pick, type Role, type Ui } from './session';
 import { cleanLevel, divCount } from '../sim/rules';
-import { editQuick, editRules, onlyView, settle, tidyQuick, tidyRules } from './rulesEdit';
+import { editQuick, editRules, carry, change, onlyView, settle, tidyQuick, tidyRules } from './rulesEdit';
 import { editWorld } from './worldEdit';
 import { record, scoreBattle, scoreWar, type Mission } from '../sim/campaign';
 import { campView, current, dropCampWar, editCamp, loadCampWar, resultCard, saveCamp, saveCampWar } from './campaign';
@@ -37,7 +37,7 @@ for (const [k, key] of [['level', LEVEL], ['ally', ALLY]] as const) form.cfg[k] 
 /** 지금 탭에서 고치는 설정 */
 const mine = () => (form.tab === 'custom' ? form.own : form.cfg);
 /** 지난번에 이 모드와 전투에서 쓰던 세부 설정 */
-const remember = (c: Cfg): Partial<Cfg> => { const at = { ...c }; settle(at, { mode: at.mode }); return { rules: tidyRules(parse(storage.get(RULES + at.mode)), at), qrules: tidyQuick(parse(storage.get(QUICK + at.tac)), at) }; };
+const remember = (c: Cfg): Partial<Cfg> => { const at = { ...c }; settle(at, { mode: at.mode }); const r = tidyRules(parse(storage.get(RULES + at.mode)), at), was = cleanSize((parse(storage.get(RULES + at.mode)) as { size?: unknown } | null)?.size, 'wild'); return { rules: r && tidyRules(carry(r, { ...at, size: was }, at), at), qrules: tidyQuick(parse(storage.get(QUICK + at.tac)), at) }; };
 const trained = (k: string) => storage.get(TRAINED + k) === '1';
 Object.assign(form.own, remember(form.own));
 const name = () => form.name.trim() || '무명';
@@ -62,14 +62,13 @@ function set(k: string, v: string): string | void {
   const ses = cx.ses?.multi ? cx.ses : null, cfg = ses ? ses.cfg : mine(), pick = { ...(ses ? ses.people.find((p) => p.id === ses.me)?.pick ?? form.pick : form.pick) };
   const put = (c: Partial<typeof cfg>) => {
     if (ses) { if (ses.boss) ses.setCfg(c); return; }
-    Object.assign(cfg, c);
-    settle(cfg, c);
+    change(cfg, c);
     fit();
   };
   const fit = () => {
     const c = mine(), quick = c.kind === 'quick' && form.tab === 'custom';
-    if (form.pick.side >= (quick ? 2 : modeWith(c.mode, c.world).nations.length)) form.pick.side = 0;
-    form.pick.idx = Math.min(form.pick.idx, divCount(c.mode, c.rules, form.pick.side, c.world) - 1);
+    if (form.pick.side >= (quick ? 2 : modeWith(c.mode, c.world, c.size).nations.length)) form.pick.side = 0;
+    form.pick.idx = Math.min(form.pick.idx, divCount(c.mode, c.rules, form.pick.side, c.world, c.size) - 1);
   };
   const recall = () => { if (cfg.custom && !cfg.share) put(remember(cfg)); };
   const seat = (p: Pick) => { if (ses) ses.pick(p); else form.pick = p; };
@@ -84,17 +83,18 @@ function set(k: string, v: string): string | void {
     case 'mode': {
       // 지난번에 짜 둔 구성이 있으면 그 지도까지 되살린다.
       const old = v === 'custom' && cfg.mode !== v ? parse(storage.get(WORLD)) as Partial<typeof cfg> | null : null;
-      put({ mode: v as ModeId, ...(old?.world && Number.isInteger(old.seed) && CUSTOM.shapes.includes(old.shape as ShapeId) ? { seed: old.seed, shape: old.shape, world: old.world } : {}) });
+      put({ mode: v as ModeId, ...(old?.world && Number.isInteger(old.seed) && CUSTOM.shapes.includes(old.shape as ShapeId) ? { seed: old.seed, shape: old.shape, size: cleanSize(old.size, old.shape as ShapeId), world: old.world } : {}) });
       recall(); break;
     }
     case 'seed': put({ seed: (Math.random() * 1e9) | 0 }); break;
     case 'world': {
-      const w = editWorld(cfg, makeMap(cfg.seed, cfg.shape, cfg.world), v);
+      const w = editWorld(cfg, makeMap(cfg.seed, cfg.shape, cfg.world, cfg.size), v);
       if (typeof w === 'string') { screen?.refresh(); return w; }
-      put({ world: w }); storage.set(WORLD, JSON.stringify({ seed: cfg.seed, shape: cfg.shape, world: w }));
+      put({ world: w }); storage.set(WORLD, JSON.stringify({ seed: cfg.seed, shape: cfg.shape, size: cfg.size, world: w }));
       break;
     }
     case 'shape': put({ shape: v as ShapeId }); break;
+    case 'size': put({ size: Number(v) as MapSize }); break;
     case 'tac': put({ tac: v as TacKind, ...(v === 'ambush' && cfg.terrain === 'city' ? { terrain: 'forest' as Terrain } : {}) }); recall(); break;
     case 'terrain': put({ terrain: v as Terrain }); break;
     case 'level': case 'ally': { const n = Number(v) as BotLevel; put(k === 'level' ? { level: n } : { ally: n }); if (!ses) form.cfg[k] = form.own[k] = n; storage.set(k === 'level' ? LEVEL : ALLY, v); break; }
@@ -105,7 +105,7 @@ function set(k: string, v: string): string | void {
       if (ses) ses.rule(k, v); else { const r = k === 'rule' ? editRules(cfg, v) : editQuick(cfg, v); if (r) put(r); }
       // 남이 짠 것까지 내 설정으로 남기지는 않는다.
       if (ses && (!ses.boss || cfg.share)) break;
-      if (k === 'rule') storage.set(RULES + cfg.mode, JSON.stringify(cfg.rules)); else storage.set(QUICK + cfg.tac, JSON.stringify(cfg.qrules));
+      if (k === 'rule') storage.set(RULES + cfg.mode, JSON.stringify(cfg.rules && { ...cfg.rules, size: cfg.size })); else storage.set(QUICK + cfg.tac, JSON.stringify(cfg.qrules));
       break;
     }
     case 'atk': if (!ses || ses.boss) put({ attacker: (v === '1' ? pick.side : 1 - pick.side) as TSide }); else ses.pick({ ...pick, side: v === '1' ? cfg.attacker : 1 - cfg.attacker }); break;

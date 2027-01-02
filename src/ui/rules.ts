@@ -55,7 +55,7 @@ const divNames = (n: NationRules) => divKinds(n).map((k, i) => `제${i + 1}${{ i
 
 export function rulesForm(c: Cfg, who: Who): string {
   if (!who.can.length) return '';
-  const R = rulesOf(c), m = modeWith(c.mode, c.world), base = baseRules(c.mode, c.world);
+  const R = rulesOf(c), m = modeWith(c.mode, c.world, c.size), base = baseRules(c.mode, c.world, c.size);
   const i = shown(who), n = R.nations[i], total = armyCount(n), full = total >= DIV_MAX, names = divNames(n);
   const unit = (t: Unit, k: number) => {
     const s = tplStats(t), key = `${i}.u.${k}`;
@@ -118,7 +118,7 @@ export function rulesNote(c: Cfg, quick: boolean): string {
     const q = c.qrules;
     return q ? `<div class="ops"><b>세부 설정</b><p>제한 시간 ${q.time}초, 참호 ${q.trench}%, ${q.night ? '밤' : '낮'}</p>${q.sides.map((s, i) => `<p>${SIDES[i]}: ${s.bot < 0 ? '' : `봇 ${lvName(s.bot)}, `}예비대 ${s.tickets}명, 전차 ${s.tanks}, 포격 ${s.shells}, 폭격 ${s.strikes}, 봇 병사 ${QSKILL[s.skill]}${s.hp === 100 ? '' : `, 체력 ${s.hp}%`}${s.wait === 100 ? '' : `, 재투입 ${s.wait}%`}${s.plat ? `, 소대 ${platText(s.plat)}` : ''}</p>`).join('')}</div>` : '';
   }
-  const m = modeWith(c.mode, c.world), R = c.rules;
+  const m = modeWith(c.mode, c.world, c.size), R = c.rules;
   if (!R) return '';
   const all = [R.raids === 2 ? '' : `습격과 매복 ${RAIDS[R.raids]}`, R.shell === 100 ? '' : `포격 ${R.shell}%`, R.men === 100 ? '' : `전투 예비대 ${R.men}%`, R.time === 100 ? '' : `전투 시간 ${R.time}%`].filter(Boolean);
   return `<div class="ops"><b>세부 설정</b><p>${[`전쟁 기간 ${R.days}일`, ...all].join(', ')}</p>${R.nations.map((n, i) => {

@@ -211,6 +211,12 @@ function division(S: State, M: WorldMap, d: Div, me: Seat) {
   }
   const o = d.order;
 
+  // 막 버리고 나온 땅으로는 기운을 차린 뒤에 돌아간다. 바로 가면 또 밀려난다.
+  if (o && !b && !pressed && d.fled !== undefined && S.hour - d.fled < 48 && d.org < 48 && d.loc !== o.target) {
+    const back = d.fledFrom!;
+    if ((d.moveTo >= 0 ? d.moveTo : findPath(S, M, d.side, d.loc, o.target)[0]) === back) { stop(); say(S, d, `정비가 끝나면 ${josa(M.provs[back].name, '으로')} 돌아가겠습니다.`); return; }
+  }
+
   // 독단적인 사단장은 기회가 보이면 명령 없이도 친다.
   if (!b && d.moveTo < 0 && o?.kind !== 'attack' && me.aggr > 0.6 && me.loyal < 0.6 && d.org > 70 && rand(S) < 0.12) {
     const t = M.provs[d.loc].adj.filter((n) => !ours(S, n, d.side)).map((n) => ({ n, r: odds(n) })).sort((x, y) => y.r - x.r)[0];

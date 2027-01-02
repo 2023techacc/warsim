@@ -1,6 +1,6 @@
 import { clock, divLabel, divsOf, newState, step } from '../sim/engine';
 import { makeMap } from '../sim/map';
-import { CUSTOM, LEVELS, MODES, ODD, SHAPES, modeWith } from '../sim/modes';
+import { CUSTOM, LEVELS, MODES, ODD, SHAPES, SIZES, WILD, modeWith } from '../sim/modes';
 import { TERRAIN_NAME, esc } from '../sim/text';
 import type { Rules, ShapeId, State, WorldMap } from '../sim/types';
 import { KINDS } from '../tac/types';
@@ -49,15 +49,15 @@ class Preview {
     const old = cx.view;
     this.S = S;
     // 나라만 바뀌었으면 지형 그림은 다시 그리지 않는다.
-    if (old && old.M.seed === M.seed && old.M.shape === M.shape) old.M = M;
+    if (old && old.M.seed === M.seed && old.M.shape === M.shape && old.M.size === M.size) old.M = M;
     else { old?.destroy(); cx.view = new MapView(app.querySelector<HTMLCanvasElement>('canvas.bg')!, M, false); }
     cx.view!.goals = S.goal?.provs ?? [];
   }
   sync(c: Cfg) {
-    const key = `${c.mode} ${c.shape} ${c.seed} ${JSON.stringify([calm(c.rules), c.world])}`;
+    const key = `${c.mode} ${c.shape} ${c.size} ${c.seed} ${JSON.stringify([calm(c.rules), c.world])}`;
     if (key === this.key) return;
     this.key = key;
-    const M = makeMap(c.seed, c.shape, c.world), S = newState(M, c.seed, c.mode, 1, calm(c.rules));
+    const M = makeMap(c.seed, c.shape, c.world, c.size), S = newState(M, c.seed, c.mode, 1, calm(c.rules));
     this.make = () => newState(M, (this.S.seed + 1) | 0, this.S.mode, 1, this.S.rules);
     for (let i = 0; i < 24; i++) step(S, M);
     this.show(M, S);
@@ -71,6 +71,7 @@ class Preview {
 }
 const chips = (name: string, xs: [string, string][], cur: string) => `<div class="chips">${xs.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" ${press(v === cur)}>${n}</button>`).join('')}</div>`;
 const shapes = (xs: ShapeId[], c: Cfg) => chips('shape', xs.map((x) => [x, SHAPES[x].name]), c.shape);
+const sizeName = (c: Cfg) => (WILD[c.shape] ? ` ${SIZES[c.size].name}` : '');
 const fs = (legend: string, body: string, cls = '') => `<fieldset class="${cls}"><legend>${legend}</legend>${body}</fieldset>`;
 
 /** 지금 이 화면에서 고칠 수 있는 나라 */
@@ -82,12 +83,12 @@ function whoCan(c: Cfg, n: number): Who {
 const others = (c: Cfg, quick: boolean) => (c.share ? rulesNote(c, quick) : '');
 
 function warForm(c: Cfg, k: Pick, S: State, locked: boolean, /** 관전을 고를 수 있는지 */ see: boolean): string {
-  const m = modeWith(c.mode, c.world), custom = m.id === 'custom', t = m.team;
+  const m = modeWith(c.mode, c.world, c.size), custom = m.id === 'custom', t = m.team;
   const mates = m.nations.filter((_, i) => i !== k.side && t[i] === t[k.side]).map((n) => n.short);
   const spy = k.role === 'watch', units = k.role === 'S' ? ['총사령부'] : k.role === 'C' ? ['1군단', '2군단'] : divsOf(S, k.side).map(divLabel);
-  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}</b><p>${levels(c)}</p>${custom ? worldNote(c) : `<p>${m.desc}</p>`}</div>${rulesNote(c, false)}`
+  const top = locked ? `<div class="ops"><b>${m.name}, ${SHAPES[c.shape].name}${sizeName(c)}</b><p>${levels(c)}</p>${custom ? worldNote(c) : `<p>${m.desc}</p>`}</div>${rulesNote(c, false)}`
     : `${fs('모드', `${chips('mode', (c.custom ? [...MODES, CUSTOM] : MODES).map((x) => [x.id, x.name]), c.mode)}<p class="desc">${m.desc}</p>`)}
-    ${fs('지도', `${shapes(m.shapes.filter((x) => !ODD.includes(x)), c)}${custom ? '' : '<p class="sub2">나라마다 조건이 다른 지도</p>'}${shapes(m.shapes.filter((x) => ODD.includes(x)), c)}<p class="note">${SHAPES[c.shape].desc}</p><button type="button" data-set="seed" data-v="1">지도 다시 뽑기</button>`)}
+    ${fs('지도', `${shapes(m.shapes.filter((x) => !ODD.includes(x)), c)}${custom ? '' : '<p class="sub2">나라마다 조건이 다른 지도</p>'}${shapes(m.shapes.filter((x) => ODD.includes(x)), c)}<p class="note">${SHAPES[c.shape].desc}</p>${WILD[c.shape] ? `<p class="sub2">크기</p>${chips('size', SIZES.map((z, i) => [String(i), z.name]), String(c.size))}<p class="note">크기에 맞춰 도시 수, 기본 사단 수, 전쟁 기간(지금 ${c.rules?.days ?? m.days}일)도 달라집니다.</p>` : ''}<button type="button" data-set="seed" data-v="1">지도 다시 뽑기</button>`)}
     ${custom ? fs('나라 구성', `<button type="button" class="go" data-go="atlas">지도에서 나라 나누기</button>${worldNote(c)}`) : ''}`;
   return `${top}
     ${locked ? '' : level(c, spy && !cx.ses)}
@@ -149,7 +150,7 @@ export function setupScreen(h: SetupHost): Screen {
       return;
     }
     put('.code', `<span>방 코드</span><b>${ses!.code}</b><button type="button" data-go="copy">링크 복사</button>`);
-    const m = modeWith(c.mode, c.world);
+    const m = modeWith(c.mode, c.world, c.size);
     put('.people', ses!.people.map((p) => `<li><b class="${p.pick.role === 'watch' ? '' : `n${p.pick.side}`}">${esc(p.name)}${p.id === ses!.me ? ' (나)' : p.host ? ' (방장)' : ''}</b><span>${p.pick.role === 'watch' ? '관전' : quick ? (p.pick.side ? '카르덴' : '벨로아') : `${m.nations[p.pick.side]?.short ?? ''} ${p.pick.role === 'C' ? `${p.pick.idx + 1}군단장` : p.pick.role === 'S' ? '총사령관' : `제${p.pick.idx + 1}사단 ${p.pick.role === 'D' ? '사단장' : '병사'}`}`}</span></li>`).join(''));
     put('.lines', ses!.chat.slice(-20).map((x) => `<li><b>${esc(x.from)}</b>${esc(x.text)}</li>`).join(''));
     put('.foot', `${ses!.started && ses!.live ? '<button type="button" class="go" data-go="watch">진행 중인 전투 관전하기</button>' : guest ? '<p class="note">방장이 시작하기를 기다리고 있습니다.</p>' : `<button class="go" type="submit">${quick ? '전투 시작' : '전쟁 시작'}</button>`}<button type="button" data-go="leave">나가기</button>`);

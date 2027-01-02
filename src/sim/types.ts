@@ -15,13 +15,15 @@ export interface Province {
   terrain: Terrain; vp: number; adj: number[]; /** adj 가운데 해협 건너편 */ sea: number[]; home: Side; capital: boolean;
 }
 /** 직접 짠 나라 구성. 도시 번호는 지역 번호 순서 */
+/** 무작위 지도의 크기: 작게, 보통, 크게, 아주 크게 */
+export type MapSize = 0 | 1 | 2 | 3;
 export interface World {
   /** 도시마다 주인 */ own: Side[]; /** 나라마다 수도(도시 번호). 길이가 곧 나라 수 */ cap: number[];
   /** 만든 동맹 수. 0이면 서로 모두 적 */ ally: number; /** 나라마다 든 동맹. 혼자면 -1 */ team: number[];
 }
 /** 시드만 있으면 다시 만들 수 있어서 저장하지 않는다. */
 export interface WorldMap {
-  seed: number; shape: ShapeId; w: number; h: number; provs: Province[]; shapes: Pt[][];
+  seed: number; shape: ShapeId; /** 보통이 아닐 때만 있다. */ size?: MapSize; w: number; h: number; provs: Province[]; shapes: Pt[][];
   borders: { a: number; b: number; line: Pt[] }[];
   /** 직접 짠 나라 구성 */ world?: World; /** 수도와 끊긴 땅이 있는 채로 시작하는지 */ split?: boolean;
 }
@@ -43,7 +45,7 @@ export interface Div {
   supplied: boolean; outH: number; cutUntil: number;
   moveTo: number; prog: number; path: number[];
   order: DivOrder | null; excuse: string; pressedUntil: number;
-  alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number; /** 마지막으로 밀려난 시각 */ fled?: number;
+  alive: boolean; rebuildAt: number; lastFight: number; lastAttack: number; /** 마지막으로 밀려난 시각과 그때 버린 지역 */ fled?: number; fledFrom?: number;
   /** 포격 중인 이웃 지역. man이면 사람이 정한 표적이라 봇이 바꾸지 않는다. */ gun?: { to: number; man: boolean } | null; /** 다음에 쏠 수 있는 시각 */ gunAt?: number; /** 포격당했다는 보고를 다시 할 시각 */ hitAt?: number; /** 이때까지는 봇이 습격하지 않는다. */ raidRest?: number;
 }
 /** 봇 사단이 벌이는 습격이나 매복. 사람이 막으러 나갈 수 있게 at까지 기다린다. */
@@ -108,7 +110,7 @@ export interface State {
   pacts?: Pact[]; pactId?: number; /** 혼자 하는 전쟁에서 관전으로 바꿀 수 있는지 */ open?: true; goal?: Goal; /** 캠페인 임무 이름 */ camp?: string;
   v: 2; /** 상대 봇의 난이도 */ level: BotLevel; /** 사람이 있는 편 봇의 난이도. 없으면 보통 */ ally?: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
   /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules; /** 직접 짠 나라 구성 */ world?: World;
-  seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
+  seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId; /** 지도 크기. 없으면 보통 */ size?: MapSize;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;
   owner: Side[]; divs: Div[]; seats: Seat[]; sides: SideState[];
   battles: Battle[]; /** 다가오는 습격과 매복 */ raids?: Raid[]; /** 방금 쏜 포격. 화면에 그리는 데만 쓴다. */ shells?: { from: number; to: number; side: Side; h: number }[]; log: LogItem[]; logId: number;

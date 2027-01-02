@@ -1,6 +1,6 @@
 import { modeWith } from './modes';
 import { cleanMap, cleanPlatoon, cleanSeat } from './platoon';
-import type { BotLevel, DivKind, ModeId, NationRules, Rules, State, Tpl, Unit, World } from './types';
+import type { BotLevel, DivKind, MapSize, ModeId, NationRules, Rules, State, Tpl, Unit, World } from './types';
 
 /** 편제: 대대 수로 정한다. 차례로 보병, 기갑, 포병사단 */
 export const BASE: [Tpl, Tpl, Tpl] = [{ inf: 5, arm: 1, art: 2 }, { inf: 5, arm: 4, art: 1 }, { inf: 5, arm: 0, art: 3 }];
@@ -66,8 +66,8 @@ const PCT = { atk: 100, def: 100, speed: 100, heal: 100, org: 90, fill: 100, dig
 export const PCT_RANGE: Record<keyof typeof PCT, [number, number]> = { atk: [25, 300], def: [25, 300], speed: [25, 300], heal: [0, 300], org: [20, 100], fill: [20, 150], dig: [0, 100], hp: [25, 400], wait: [0, 300] };
 export const ALL_RANGE: Record<'shell' | 'men' | 'time', [number, number]> = { shell: [0, 300], men: [25, 300], time: [50, 200] };
 /** 모드가 정한 기본 병력에서 출발한다. */
-export function baseRules(mode: ModeId, w?: World | null): Rules {
-  const m = modeWith(mode, w);
+export function baseRules(mode: ModeId, w?: World | null, size?: MapSize): Rules {
+  const m = modeWith(mode, w, size);
   return {
     days: m.days, raids: 2, shell: 100, men: 100, time: 100,
     nations: m.nations.map((n, i) => ({ army: baseArmy(n.divs), prod: 100, stock: 1, air: 2, staff: 1, bot: -1, ...PCT, dig: m.holdout === i ? 80 : 30, seats: {}, plats: {} })),
@@ -76,8 +76,8 @@ export function baseRules(mode: ModeId, w?: World | null): Rules {
 const num = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or);
 export const cleanLevel = (v: unknown) => num(v, 0, 3, 1) as BotLevel;
 /** 저장해 둔 값이나 남이 보낸 값을 쓸 수 있는 범위로 다듬는다. */
-export function cleanRules(x: unknown, mode: ModeId, w?: World | null): Rules {
-  const base = baseRules(mode, w), o = (x ?? {}) as Partial<Rules>;
+export function cleanRules(x: unknown, mode: ModeId, w?: World | null, size?: MapSize): Rules {
+  const base = baseRules(mode, w, size), o = (x ?? {}) as Partial<Rules>;
   return {
     days: num(o.days, 2, 120, base.days), raids: num(o.raids, 0, 3, 2),
     shell: num(o.shell, ...ALL_RANGE.shell, 100), men: num(o.men, ...ALL_RANGE.men, 100), time: num(o.time, ...ALL_RANGE.time, 100),
@@ -101,6 +101,6 @@ export function cleanRules(x: unknown, mode: ModeId, w?: World | null): Rules {
   };
 }
 /** 모드와 세부 설정을 합쳐 이 나라의 사단 수를 센다. */
-export const divCount = (mode: ModeId, rules: Rules | null | undefined, side: number, w?: World | null) => (rules?.nations[side] ? armyCount(rules.nations[side]) : modeWith(mode, w).nations[side]?.divs ?? 1);
+export const divCount = (mode: ModeId, rules: Rules | null | undefined, side: number, w?: World | null, size?: MapSize) => (rules?.nations[side] ? armyCount(rules.nations[side]) : modeWith(mode, w, size).nations[side]?.divs ?? 1);
 /** 이 나라가 꾸릴 편제 */
-export const armyOf = (mode: ModeId, rules: Rules | null | undefined, side: number, w?: World | null): Unit[] => rules?.nations[side]?.army ?? baseArmy(modeWith(mode, w).nations[side].divs);
+export const armyOf = (mode: ModeId, rules: Rules | null | undefined, side: number, w?: World | null, size?: MapSize): Unit[] => rules?.nations[side]?.army ?? baseArmy(modeWith(mode, w, size).nations[side].divs);

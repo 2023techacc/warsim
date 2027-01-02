@@ -42,6 +42,7 @@ describe('전략', () => {
     const old = { ...rest, v: 1, player: { ...newPlayer('x', '나', 0), div: 2 } };
     const up = upgrade(JSON.parse(JSON.stringify(old)))!;
     expect(up.divs.map((d) => d.seat)).toEqual(S.divs.map((d) => d.seat));
+    S.players.push({ ...newPlayer('me', '나', 0), div: 2 }); // 봇은 사람이 있는 사단을 더 노리므로 양쪽에 똑같이 둔다.
     for (let i = 0; i < 300; i++) { step(up, M); step(S, M); }
     expect(up.owner).toEqual(S.owner);
     expect(upgrade({ v: 7 })).toBe(null);

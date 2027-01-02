@@ -5,11 +5,11 @@ import { planAhead, willThink, type Plans } from '../sim/foresee';
 import { makeMap } from '../sim/map';
 import { asksFor } from '../sim/pact';
 import { incoming } from '../sim/raids';
-import { modeWith } from '../sim/modes';
+import { cleanSize, modeWith } from '../sim/modes';
 import { cleanLevel, cleanRules, divCount } from '../sim/rules';
 import { blankWorld } from '../sim/world';
-import { editQuick, editRules, mayEdit, settle } from './rulesEdit';
-import type { BotLevel, Cmd, Level, ModeId, Player, Rules, ShapeId, State, Terrain, World, WorldMap } from '../sim/types';
+import { change, editQuick, editRules, mayEdit } from './rulesEdit';
+import type { BotLevel, Cmd, Level, MapSize, ModeId, Player, Rules, ShapeId, State, Terrain, World, WorldMap } from '../sim/types';
 import { Drill } from '../tac/drill';
 import { Battle } from '../tac/sim';
 import { Mirror, cleanInput, takeSnap, type Snap } from '../tac/snap';
@@ -21,7 +21,7 @@ import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 /** watch는 관전 */
 export type Role = 'soldier' | Level | 'watch';
 export interface Pick { side: number; role: Role; idx: number }
-export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; /** 상대 봇과 우리 편 봇의 난이도 */ level: BotLevel; ally: BotLevel; /** 세부 설정과 직접 구성을 쓰는지 */ custom: boolean; /** 방에서 각자 자기 나라의 세부 설정을 짜는지. 아니면 방장만 */ share: boolean; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
+export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; /** 무작위 지도의 크기 */ size: MapSize; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; /** 상대 봇과 우리 편 봇의 난이도 */ level: BotLevel; ally: BotLevel; /** 세부 설정과 직접 구성을 쓰는지 */ custom: boolean; /** 방에서 각자 자기 나라의 세부 설정을 짜는지. 아니면 방장만 */ share: boolean; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
@@ -36,13 +36,13 @@ export interface Ui {
 const RATE = [0, 0.8, 2.5, 7];
 const text = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 const ok = (msg = ''): Result => ({ ok: true, msg }), no = (msg: string): Result => ({ ok: false, msg });
-export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: false, share: false, rules: null, qrules: null, world: null });
+export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', size: 1, seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: false, share: false, rules: null, qrules: null, world: null });
 /** 남이 보낸 선택을 실제로 있는 값으로 다듬는다. */
 function cleanPick(x: unknown, cfg: Cfg): Pick {
-  const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeWith(cfg.mode, cfg.world).nations.length;
+  const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeWith(cfg.mode, cfg.world, cfg.size).nations.length;
   const int = (v: unknown, hi: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < hi ? v as number : 0);
   const side = int(o.side, N), role: Role = (['S', 'C', 'D', 'soldier', 'watch'] as const).find((r) => r === o.role) ?? 'soldier';
-  return { side, role, idx: int(o.idx, role === 'S' || role === 'watch' ? 1 : role === 'C' ? 2 : cfg.kind === 'quick' ? 1 : divCount(cfg.mode, cfg.rules, side, cfg.world)) };
+  return { side, role, idx: int(o.idx, role === 'S' || role === 'watch' ? 1 : role === 'C' ? 2 : cfg.kind === 'quick' ? 1 : divCount(cfg.mode, cfg.rules, side, cfg.world, cfg.size)) };
 }
 
 /**
@@ -75,13 +75,13 @@ export class Session {
 
   // ───────── 시작 ─────────
   resume(S: State) {
-    this.S = S; this.M = makeMap(S.seed, S.shape, S.world); this.started = true; this.speed = 0;
+    this.S = S; this.M = makeMap(S.seed, S.shape, S.world, S.size); this.started = true; this.speed = 0;
     if (!playerOf(S, this.me) && S.players[0]) S.players[0].id = this.me;
     S.players = S.players.filter((p) => { if (p.id !== this.me) leaveSeat(S, p); return p.id === this.me; });
     this.ui.war();
   }
   startWar(): boolean {
-    const M = makeMap(this.cfg.seed, this.cfg.shape, this.cfg.world), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level, this.cfg.rules, this.cfg.ally);
+    const M = makeMap(this.cfg.seed, this.cfg.shape, this.cfg.world, this.cfg.size), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level, this.cfg.rules, this.cfg.ally);
     S.rng = (Math.random() * 1e9) | 0; // 같은 지도로 다시 해도 다르게 흘러간다.
     if (this.cfg.custom && !this.multi) S.open = true;
     this.S = S; this.M = M; this.started = true; this.speed = 0; this.logSent = 0;
@@ -213,8 +213,7 @@ export class Session {
     if (r) this.setCfg(r);
   }
   setCfg(c: Partial<Cfg>) {
-    Object.assign(this.cfg, c);
-    settle(this.cfg, c);
+    change(this.cfg, c);
     const used = this.people; this.people = [];
     for (const q of used) { q.pick = this.freePick(q.id, cleanPick(q.pick, this.cfg)) ?? { side: q.pick.side, role: 'soldier', idx: 0 }; this.people.push(q); }
     this.castRoom(); this.ui.dirty();
@@ -241,8 +240,9 @@ export class Session {
       case 'room': {
         const was = this.started, c = m.cfg as Cfg;
         c.level = cleanLevel(c.level); c.ally = cleanLevel(c.ally);
-        c.world = c.mode === 'custom' ? makeMap(c.seed, c.shape, c.world ?? blankWorld(2)).world! : null;
-        if (c.rules) c.rules = cleanRules(c.rules, c.mode, c.world);
+        c.size = cleanSize(c.size, c.shape);
+        c.world = c.mode === 'custom' ? makeMap(c.seed, c.shape, c.world ?? blankWorld(2), c.size).world! : null;
+        if (c.rules) c.rules = cleanRules(c.rules, c.mode, c.world, c.size);
         if (c.qrules) c.qrules = cleanQuick(c.qrules, c.tac, c.attacker);
         this.cfg = m.cfg as Cfg; this.people = m.people as Person[]; this.started = m.started === true; this.live = m.live as Live | null;
         if (!this.started && (was || this.b)) { this.S = null; this.M = null; if (!this.b) this.ui.lobby(); } else if (!this.met) this.ui.lobby(); else this.ui.dirty();
@@ -252,9 +252,10 @@ export class Session {
       case 'war': {
         const s = m.s as State, first = !this.S;
         s.level = cleanLevel(s.level); s.ally = cleanLevel(s.ally);
-        if (s.rules) s.rules = cleanRules(s.rules, s.mode, s.world);
+        if (s.size !== undefined) s.size = cleanSize(s.size, s.shape);
+        if (s.rules) s.rules = cleanRules(s.rules, s.mode, s.world, s.size);
         if (!m.full && this.S) s.log = [...this.S.log, ...s.log.filter((l) => l.id > (this.S!.log.at(-1)?.id ?? 0))].slice(-160);
-        if (!this.M || this.M.seed !== s.seed || this.M.shape !== s.shape || JSON.stringify(this.M.world) !== JSON.stringify(s.world)) this.M = makeMap(s.seed, s.shape, s.world);
+        if (!this.M || this.M.seed !== s.seed || this.M.shape !== s.shape || (this.M.size ?? 1) !== (s.size ?? 1) || JSON.stringify(this.M.world) !== JSON.stringify(s.world)) this.M = makeMap(s.seed, s.shape, s.world, s.size);
         this.S = s; this.speed = m.speed as number; this.live = m.live as Live | null; this.started = true;
         if (first && !this.b) this.ui.war(); else this.ui.dirty();
         break;

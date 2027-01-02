@@ -49,8 +49,8 @@ export function editWorld(c: Cfg, M: WorldMap, v: string): World | string {
 }
 /** 지도가 바뀌었으면 그 지도에 맞게 구성을 고친다. 도시 수가 같아도 지도가 다르면 새로 나눈다. */
 export function refit(c: Cfg, moved: boolean) {
-  const natural = blankWorld(makeMap(c.seed, c.shape).provs.reduce((a, p) => Math.max(a, p.home + 1), 2));
+  const natural = blankWorld(makeMap(c.seed, c.shape, null, c.size).provs.reduce((a, p) => Math.max(a, p.home + 1), 2));
   // 나라 수를 아직 안 건드렸으면 그 지도에 원래 있던 나라 수로 시작한다.
   const w = !c.world || (moved && c.world.cap.length === 2) ? natural : c.world;
-  c.world = makeMap(c.seed, c.shape, moved ? { ...w, own: [] } : w).world!;
+  c.world = makeMap(c.seed, c.shape, moved ? { ...w, own: [] } : w, c.size).world!;
 }

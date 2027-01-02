@@ -1,7 +1,8 @@
 import { Delaunay } from 'd3-delaunay';
 import { MORE_NAMES, PROV_NAMES } from './text';
+import { SIZES, WILD } from './modes';
 import { rand, range, shuffled } from './rng';
-import type { Province, Pt, ShapeId, Side, Terrain, World, WorldMap } from './types';
+import type { MapSize, Province, Pt, ShapeId, Side, Terrain, World, WorldMap } from './types';
 import { citiesOf, fitWorld, isSplit, paintLand, teamsOf } from './world';
 
 const CW = 124, CH = 122, OX = 80, OY = 64;
@@ -148,24 +149,24 @@ function artCells(s: { rng: number }, rows: string[]): { cells: Cell[]; w: numbe
   return { cells, w: OX * 2 + C * CW, h: OY * 2 + R * CH };
 }
 /** 무작위 지도를 위와 같은 그림으로 그린다. */
-function wildArt(s: { rng: number }, n: number): string[] {
-  const C = 12, R = 7, key = (c: number, r: number) => r * C + c;
+function wildArt(s: { rng: number }, n: number, size: MapSize): string[] {
+  const { cols: C, rows: R, city: many } = SIZES[size], [wide, pool0] = size > 1 ? [17, 289] : [9, 80], key = (c: number, r: number) => r * C + c;
   const noise = (step: number) => {
-    const g = Array.from({ length: 80 }, () => rand(s)), ox = rand(s), oy = rand(s);
+    const g = Array.from({ length: pool0 }, () => rand(s)), ox = rand(s), oy = rand(s);
     return (c: number, r: number) => {
-      const x = c / step + ox, y = r / step + oy, i = Math.floor(x), k = Math.floor(y), u = x - i, v = y - k, at = (a: number, b: number) => g[(b * 9 + a) % 80];
+      const x = c / step + ox, y = r / step + oy, i = Math.floor(x), k = Math.floor(y), u = x - i, v = y - k, at = (a: number, b: number) => g[(b * wide + a) % pool0];
       return (at(i, k) * (1 - u) + at(i + 1, k) * u) * (1 - v) + (at(i, k + 1) * (1 - u) + at(i + 1, k + 1) * u) * v;
     };
   };
   const big = noise(3), small = noise(1.5), rough = range(s, 0.5, 1.5);
   const all = Array.from({ length: C * R }, (_, i) => ({ c: i % C, r: Math.floor(i / C) }));
-  const land = new Set(all.map((q) => ({ k: key(q.c, q.r), v: (big(q.c, q.r) + small(q.c, q.r) * 0.5) * rough - ((q.c - 5.5) / 6) ** 2 * 0.55 - ((q.r - 3) / 3.5) ** 2 * 0.45 }))
-    .sort((a, b) => b.v - a.v).slice(0, Math.round(range(s, 46, 60))).map((x) => x.k));
+  const land = new Set(all.map((q) => ({ k: key(q.c, q.r), v: (big(q.c, q.r) + small(q.c, q.r) * 0.5) * rough - ((q.c - (C - 1) / 2) / (C / 2)) ** 2 * 0.55 - ((q.r - (R - 1) / 2) / (R / 2)) ** 2 * 0.45 }))
+    .sort((a, b) => b.v - a.v).slice(0, Math.round((range(s, 46, 60) * C * R) / 84)).map((x) => x.k));
   // 외딴 바위섬은 지운다.
   const near = (k: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([a, b]) => { const c = (k % C) + a, r = Math.floor(k / C) + b; return c >= 0 && r >= 0 && c < C && r < R && land.has(key(c, r)) ? [key(c, r)] : []; });
   for (const k of [...land]) { const isle = new Set([k]), q = [k]; while (q.length) for (const m of near(q.pop()!)) if (!isle.has(m)) { isle.add(m); q.push(m); } if (isle.size < 3) land.delete(k); }
   const gap = (a: number, b: number) => Math.hypot((a % C) - (b % C), Math.floor(a / C) - Math.floor(b / C));
-  const pool = shuffled(s, [...land]), city: number[] = [], want = Math.max(8, n * 3) + Math.floor(rand(s) * 3);
+  const pool = shuffled(s, [...land]), city: number[] = [], want = Math.round((Math.max(8, n * 3) + Math.floor(rand(s) * 3)) * many);
   for (const min of [2.2, 1.9, 1.4]) for (const k of pool) if (city.length < want && city.every((c) => gap(c, k) >= min)) city.push(k);
   // 수도는 서로 멀찍이. 몇 번 뽑아 보고 가장 나은 것을 쓴다.
   let cap: number[] = [], best = -1;
@@ -197,7 +198,6 @@ function ferry(provs: Province[]) {
     for (const { a, b } of two ? [pairs[0], two] : [pairs[0]]) { a.adj.push(b.id); b.adj.push(a.id); a.sea.push(b.id); b.sea.push(a.id); }
   }
 }
-const WILD: Partial<Record<ShapeId, number>> = { wild: 2, wild3: 3, wild4: 4 };
 
 /** 세 나라용. 한 조각을 만들어 120도씩 돌린다. */
 function triCells(s: { rng: number }, bay: boolean): { cells: Cell[]; w: number; h: number } {
@@ -219,10 +219,11 @@ function triCells(s: { rng: number }, bay: boolean): { cells: Cell[]; w: number;
 }
 
 /** world를 주면 도시의 주인과 수도를 그대로 바꾼다. 지형과 이름은 그대로다. */
-export function makeMap(seed: number, shape: ShapeId = 'continent', world?: World | null): WorldMap {
+export function makeMap(seed: number, shape: ShapeId = 'continent', world?: World | null, size: MapSize = 1): WorldMap {
   const s = { rng: seed };
-  const names = shuffled(s, PROV_NAMES);
-  const art = WILD[shape] ? wildArt(s, WILD[shape]!) : ART[shape];
+  const pool = shuffled(s, PROV_NAMES), all = [...pool, ...MORE_NAMES], names = [...all, ...all.map((n) => `새 ${n}`), ...all.map((n) => `옛 ${n}`)];
+  if (!WILD[shape]) size = 1;
+  const art = WILD[shape] ? wildArt(s, WILD[shape]!, size) : ART[shape];
   const { cells, w: W, h: H } = art ? artCells(s, art) : shape === 'tri' || shape === 'tribay' ? triCells(s, shape === 'tribay') : gridCells(s, shape);
   const pts: Pt[] = [], cellProv: number[] = [], provs: Province[] = [];
   for (const q of cells) {
@@ -230,7 +231,7 @@ export function makeMap(seed: number, shape: ShapeId = 'continent', world?: Worl
     if (!q.land) { cellProv.push(-1); continue; }
     const id = provs.length;
     cellProv.push(id);
-    provs.push({ id, x: q.x, y: q.y, c: q.c, r: q.r, name: names[id] ?? MORE_NAMES[id - names.length], terrain: q.terrain, vp: q.vp, adj: [], sea: [], home: q.home, capital: q.vp === 10 });
+    provs.push({ id, x: q.x, y: q.y, c: q.c, r: q.r, name: names[id], terrain: q.terrain, vp: q.vp, adj: [], sea: [], home: q.home, capital: q.vp === 10 });
   }
 
   const vor = Delaunay.from(pts).voronoi([-200, -200, W + 200, H + 200]);
@@ -274,7 +275,7 @@ export function makeMap(seed: number, shape: ShapeId = 'continent', world?: Worl
     }
   }
   if (art) { ferry(provs); paintLand(provs, new Map(citiesOf(provs).map((p) => [p.id, p.home]))); }
-  const M: WorldMap = { seed, shape, w: W, h: H, provs, shapes, borders };
+  const M: WorldMap = { seed, shape, ...(size === 1 ? {} : { size }), w: W, h: H, provs, shapes, borders };
   if (world) {
     const w = M.world = fitWorld(world, provs), cs = citiesOf(provs);
     cs.forEach((p, i) => { p.capital = w.cap.includes(i); p.vp = p.capital ? 10 : 5; });

@@ -1,6 +1,6 @@
 import { baseQuick, cleanQuick, type QuickRules } from '../sim/bridge';
 import { LUCKS, rollQuick, rollRules, type Luck, type Part } from '../sim/chance';
-import { modeOf } from '../sim/modes';
+import { cleanSize, modeOf } from '../sim/modes';
 import { PLATOONS, SQUAD_MAX, cleanSeat, stdPlatoon } from '../sim/platoon';
 import { PCT_RANGE, PRESETS, UNIT_MAX, armyCount, baseRules, cleanRules, fill, isArmor, type Preset } from '../sim/rules';
 import type { PlatoonRules, Rules, SeatRules, Unit } from '../sim/types';
@@ -19,10 +19,10 @@ function luck(arg: string) {
 const preset = (army: Unit[], p: Preset): Unit[] => fill(p, army.reduce((a, u) => a + u.n, 0), army.filter(isArmor).reduce((a, u) => a + u.n, 0));
 export const isPreset = (army: Unit[], p: Preset) => JSON.stringify(preset(army, p)) === JSON.stringify(army);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-export const rulesOf = (c: Cfg): Rules => c.rules ?? baseRules(c.mode, c.world);
+export const rulesOf = (c: Cfg): Rules => c.rules ?? baseRules(c.mode, c.world, c.size);
 export const quickOf = (c: Cfg): QuickRules => c.qrules ?? baseQuick(c.tac, c.attacker);
 /** 기본값과 똑같으면 null로 둔다. */
-export const tidyRules = (x: unknown, c: Cfg): Rules | null => { const r = cleanRules(x, c.mode, c.world); return same(r, baseRules(c.mode, c.world)) ? null : r; };
+export const tidyRules = (x: unknown, c: Cfg): Rules | null => { const r = cleanRules(x, c.mode, c.world, c.size); return same(r, baseRules(c.mode, c.world, c.size)) ? null : r; };
 export const tidyQuick = (x: unknown, c: Cfg): QuickRules | null => { const r = cleanQuick(x, c.tac, c.attacker); return same(r, baseQuick(c.tac, c.attacker)) ? null : r; };
 export const newSeat = (): SeatRules => ({ lv: -1, aggr: -1, loyal: -1, skill: -1 });
 
@@ -67,13 +67,13 @@ export function editRules(c: Cfg, v: string): { rules: Rules | null } | null {
   const R = structuredClone(rulesOf(c)), [i, k, u, ...rest] = path.split('.');
   if (path === 'rnd' || k === 'rnd') {
     const q = luck(arg), only = path === 'rnd' ? -1 : Number(i);
-    return q && only < R.nations.length ? { rules: tidyRules(rollRules(q.s, q.k, q.part, R, baseRules(c.mode, c.world), only), c) } : null;
+    return q && only < R.nations.length ? { rules: tidyRules(rollRules(q.s, q.k, q.part, R, baseRules(c.mode, c.world, c.size), only), c) } : null;
   }
   if (path === 'days' || path === 'raids' || path === 'shell' || path === 'men' || path === 'time') R[path] = rel ? R[path] + by : by;
   else {
     const n = R.nations[Number(i)], t = n?.army[Number(u)];
     if (!n) return null;
-    if (k === 'base') R.nations[Number(i)] = baseRules(c.mode, c.world).nations[Number(i)];
+    if (k === 'base') R.nations[Number(i)] = baseRules(c.mode, c.world, c.size).nations[Number(i)];
     else if (k === 'same') R.nations = R.nations.map(() => structuredClone(n));
     else if (k === 'preset') n.army = preset(n.army, PRESETS.find((p) => p.id === arg) ?? PRESETS[0]);
     else if (k === 'add') { if (n.army.length < UNIT_MAX) n.army.push({ inf: 4, arm: 2, art: 2, n: 1 }); }
@@ -110,13 +110,25 @@ export function editQuick(c: Cfg, v: string): { qrules: QuickRules | null } {
   else if (s && (k === 'tickets' || k === 'tanks' || k === 'strikes' || k === 'shells' || k === 'hp' || k === 'wait')) s[k] += by;
   return { qrules: tidyQuick(R, c) };
 }
+/** 지도 크기나 나라 구성이 달라졌을 때, 손대지 않은 편제와 기간은 새 기본값으로 바꾼다. */
+export function carry(r: Rules, was: Pick<Cfg, 'mode' | 'world' | 'size'>, c: Cfg): Rules {
+  const a = baseRules(was.mode, was.world, was.size), b = baseRules(c.mode, c.world, c.size);
+  return { ...r, days: r.days === a.days ? b.days : r.days, nations: r.nations.map((n, i) => (b.nations[i] && same(n.army, a.nations[i]?.army) ? { ...n, army: b.nations[i].army } : n)) };
+}
+/** 설정을 바꾸고 나머지를 거기에 맞춘다. */
+export function change(c: Cfg, to: Partial<Cfg>) {
+  const was = { ...c };
+  Object.assign(c, to); settle(c, to);
+  if (c.rules && !to.rules && !to.mode && was.mode === c.mode) c.rules = tidyRules(carry(c.rules, was, c), c);
+}
 /** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. 세부 설정은 커스텀에서만 쓴다. */
 export function settle(c: Cfg, change: Partial<Cfg>) {
   if (!c.custom) { c.share = false; c.rules = c.qrules = null; if (c.mode === 'custom') { c.mode = 'classic'; change = { ...change, mode: 'classic' }; } }
   const m = modeOf(c.mode);
   if (!m.shapes.includes(c.shape)) { c.shape = m.shapes[0]; change = { ...change, shape: c.shape }; }
+  c.size = cleanSize(c.size, c.shape);
   if (c.mode !== 'custom') c.world = null;
-  else if (!c.world || change.shape || change.seed !== undefined) refit(c, !change.world);
+  else if (!c.world || change.shape || change.size !== undefined || change.seed !== undefined) refit(c, !change.world);
   if (c.rules) c.rules = change.mode && !change.rules ? null : tidyRules(c.rules, c);
   if (c.qrules) c.qrules = change.tac && !change.qrules ? null : tidyQuick(c.qrules, c);
 }

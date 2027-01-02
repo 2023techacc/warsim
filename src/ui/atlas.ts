@@ -13,10 +13,10 @@ const ALLY = ['가', '나', '다', '라', '마', '바'];
 export function worldNote(c: Cfg): string {
   const w = c.world;
   if (!w) return '';
-  const m = modeWith('custom', w), cs = citiesOf(makeMap(c.seed, c.shape, w).provs), t = teamsOf(w);
+  const m = modeWith('custom', w, c.size), cs = citiesOf(makeMap(c.seed, c.shape, w, c.size).provs), t = teamsOf(w);
   return `<p>${w.ally ? '동맹전' : '난전. 서로 모두 적입니다.'}</p><ul class="realm">${m.nations.map((n, i) => {
     const mates = m.nations.filter((_, j) => j !== i && t[j] === t[i]).map((x) => x.short);
-    return `<li><b class="n${i}">${n.short}</b><span>수도 ${cs[w.cap[i]].name}, 도시 ${w.own.filter((o) => o === i).length}곳, 사단 ${divCount('custom', c.rules, i, w)}개${w.ally ? `, ${mates.length ? `${josa(mates.join('·'), '과')} 동맹` : '동맹 없음'}` : ''}</span></li>`;
+    return `<li><b class="n${i}">${n.short}</b><span>수도 ${cs[w.cap[i]].name}, 도시 ${w.own.filter((o) => o === i).length}곳, 사단 ${divCount('custom', c.rules, i, w, c.size)}개${w.ally ? `, ${mates.length ? `${josa(mates.join('·'), '과')} 동맹` : '동맹 없음'}` : ''}</span></li>`;
   }).join('')}</ul>`;
 }
 
@@ -24,7 +24,7 @@ export function worldNote(c: Cfg): string {
 export class Atlas {
   private el = document.createElement('div'); private view: MapView; private brush = 0; private html = ''; private msg = ''; private S;
   constructor(root: Element, private cfg: () => Cfg, private set: (v: string) => string, private done: () => void) {
-    const c = cfg(), M = makeMap(c.seed, c.shape, c.world);
+    const c = cfg(), M = makeMap(c.seed, c.shape, c.world, c.size);
     this.el.className = 'atlas'; this.el.setAttribute('role', 'dialog'); this.el.setAttribute('aria-modal', 'true'); this.el.setAttribute('aria-label', '나라 구성');
     this.el.innerHTML = '<canvas aria-hidden="true"></canvas><div class="side"><div class="body"></div><p class="toast" role="status"></p><div class="row"><button type="button" class="go" data-a="done">구성 마치기</button></div></div>';
     root.append(this.el);
@@ -53,10 +53,10 @@ export class Atlas {
   refresh() {
     const c = this.cfg(), w = c.world;
     if (!w) return this.done();
-    if (c.shape !== this.view.M.shape || c.seed !== this.view.M.seed) return this.done();
-    const n = w.cap.length, m = modeWith('custom', w), t = teamsOf(w);
+    if (c.shape !== this.view.M.shape || c.seed !== this.view.M.seed || c.size !== (this.view.M.size ?? 1)) return this.done();
+    const n = w.cap.length, m = modeWith('custom', w, c.size), t = teamsOf(w);
     if (this.brush >= n) this.brush = n - 1;
-    this.view.M = makeMap(c.seed, c.shape, w); this.S = this.bare();
+    this.view.M = makeMap(c.seed, c.shape, w, c.size); this.S = this.bare();
     const cs = citiesOf(this.view.M.provs), b = this.brush;
     this.view.sel = cs[w.cap[b]].id;
     const html = `<h2>나라 구성</h2><p class="note">${SHAPES[c.shape].name}, 도시 ${cs.length}곳</p>

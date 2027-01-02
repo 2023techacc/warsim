@@ -107,14 +107,14 @@ export function radio(S: State, d: Div, text: string, prov = d.loc) {
 
 // ───────── 시작 ─────────
 export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', level: BotLevel = 1, rules?: Rules | null, ally: BotLevel = 1): State {
-  const mode = modeWith(modeId, M.world), N = mode.nations.length;
+  const mode = modeWith(modeId, M.world, M.size), N = mode.nations.length;
   const box = { rng: seed ^ 0x5bd1e995 };
   const owner = M.provs.map((p) => p.home);
   if (modeId === 'civil') splitCountry(M, box, owner);
   const seats: Seat[] = [], divs: Div[] = [];
   const low = modeId === 'civil' ? 0.1 : 0.25;
   mode.nations.forEach((_, side) => {
-    const R = rules?.nations[side], army = armyOf(modeId, rules, side, M.world), divN = army.reduce((a, u) => a + u.n, 0), spare = SPARE_NAMES.slice() as string[];
+    const R = rules?.nations[side], army = armyOf(modeId, rules, side, M.world, M.size), divN = army.reduce((a, u) => a + u.n, 0), spare = SPARE_NAMES.slice() as string[];
     const names = CMD_NAMES[side].slice() as string[];
     const sit = (level: Level, idx: number) => {
       seats.push({
@@ -141,7 +141,7 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
     }
   });
   const S: State = {
-    v: 2, level, ...(ally === 1 ? {} : { ally }), seed, rng: seed, hour: 0, mode: modeId, shape: M.shape, team: mode.team.slice(), names: mode.nations.map(({ name, short }) => ({ name, short })),
+    v: 2, level, ...(ally === 1 ? {} : { ally }), seed, rng: seed, hour: 0, mode: modeId, shape: M.shape, ...(M.size === undefined ? {} : { size: M.size }), team: mode.team.slice(), names: mode.nations.map(({ name, short }) => ({ name, short })),
     out: Array(N).fill(false), endHour: (rules?.days ?? mode.days) * 24, ...(rules ? { rules } : {}), ...(M.world ? { world: M.world } : {}), owner, divs, seats,
     sides: mode.nations.map((_, i): SideState => ({ prod: [50, 25, 25], stock: [10, 2, 2].map((v) => v * [0, 1, 4][rules?.nations[i].stock ?? 1]) as SideState['stock'], prio: null, air: Math.min(1, rules?.nations[i].air ?? 1), airAt: 30, obj: [null, null], plan: [null, null] })),
     battles: [], log: [], logId: 0, players: [], winner: null, endReason: '',
@@ -152,7 +152,7 @@ export function newState(M: WorldMap, seed: number, modeId: ModeId = 'classic', 
     alliance: '새벽 6시, 두 동맹이 서로 선전포고했습니다.',
     civil: '새벽 6시, 군이 둘로 갈라졌습니다. 나라 곳곳에서 총성이 들립니다.',
     custom: mode.team.every((t, i) => t === i) ? '새벽 6시, 나라들이 서로 선전포고했습니다. 이제 모두가 적입니다.' : '새벽 6시, 동맹들이 서로 선전포고했습니다.',
-    invasion: '새벽 6시, 카르덴군이 국경을 넘었습니다. 벨로아는 14일을 버텨야 합니다.',
+    invasion: `새벽 6시, 카르덴군이 국경을 넘었습니다. 벨로아는 ${Math.round(S.endHour / 24)}일을 버텨야 합니다.`,
   };
   log(S, { kind: 'front', text: open[modeId] });
   return S;
@@ -211,7 +211,7 @@ export function upgrade(raw: unknown): State | null {
   if (o.v === 2) {
     if (!Array.isArray(o.players)) return null;
     const S = { ...o, level: cleanLevel(o.level), ...(o.ally === undefined ? {} : { ally: cleanLevel(o.ally) }) } as unknown as State;
-    if (S.rules) S.rules = cleanRules(S.rules, S.mode, S.world);
+    if (S.rules) S.rules = cleanRules(S.rules, S.mode, S.world, S.size);
     // 포병사단이 따로 없던 때의 저장
     for (const d of S.divs) if (d.kind === 'inf' && S.rules) d.kind = kindOfTpl(tplOf(S, d));
     return S;
@@ -475,20 +475,22 @@ function fight(S: State, M: WorldMap) {
         radio(S, d, `${M.provs[b.prov].name} 공격을 중단합니다. 병력이 한계입니다.`, b.prov);
       }
     }
-    for (const id of b.def) if (S.divs[id].alive && S.divs[id].org < 12) retreat(S, M, S.divs[id], b);
+    for (const id of b.def) if (S.divs[id].alive && S.divs[id].loc === b.prov && S.divs[id].org < 12) retreat(S, M, S.divs[id], b);
   }
 }
 
+/** 적이 치러 오지 않는 땅을 먼저 고른다. 하루 안에 버린 땅으로는 되돌아가지 않으므로, 갈 곳이 거기뿐이면 포위된 것이다. */
 export function retreat(S: State, M: WorldMap, d: Div, b: Pick<Battle, 'prov' | 'atk'>) {
+  const left = S.hour - (d.fled ?? -99) < 24 ? d.fledFrom : -1, hit = new Set(S.divs.filter((e) => e.alive && e.moveTo >= 0 && hostile(S, e.side, d.side)).map((e) => e.moveTo));
   const opts = M.provs[d.loc].adj
-    .filter((n) => ours(S, n, d.side) && !enemiesAt(S, n, d.side).length && friendsAt(S, n, d.side).length < MAX_STACK + 1)
-    .map((n) => ({ n, s: M.provs[n].adj.filter((k) => !ours(S, k, d.side)).length + friendsAt(S, n, d.side).length }))
+    .filter((n) => n !== left && ours(S, n, d.side) && !enemiesAt(S, n, d.side).length && friendsAt(S, n, d.side).length < MAX_STACK + 1)
+    .map((n) => ({ n, s: M.provs[n].adj.filter((k) => !ours(S, k, d.side)).length + friendsAt(S, n, d.side).length + (hit.has(n) ? 50 : 0) }))
     .sort((a, c) => a.s - c.s);
   const from = M.provs[d.loc];
   halt(d); d.dig = 0; d.gun = null;
   // 포위된 채 거듭 무너지면 더 물러설 곳이 없다. 매복으로 잠깐 보급이 끊긴 것은 포위가 아니다.
   if (!opts.length || (!d.supplied && d.outH > 0 && S.hour >= d.cutUntil && S.hour - (d.fled ?? -99) < 24)) { destroy(S, M, d, b.atk); return; }
-  d.fled = S.hour;
+  d.fled = S.hour; d.fledFrom = d.loc;
   d.loc = opts[0].n;
   d.org = Math.max(d.org, 8);
   radio(S, d, `${from.name}에서 물러납니다. ${josa(M.provs[d.loc].name, '으로')} 후퇴 중.`, from.id);

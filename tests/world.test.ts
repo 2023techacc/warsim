@@ -6,10 +6,10 @@ import { baseRules, divCount } from '../src/sim/rules';
 import { blankWorld, citiesOf, fitWorld, splitCities, teamsOf } from '../src/sim/world';
 import type { ShapeId, World } from '../src/sim/types';
 import { editWorld } from '../src/ui/worldEdit';
-import { settle } from '../src/ui/rulesEdit';
+import { change, settle } from '../src/ui/rulesEdit';
 import type { Cfg } from '../src/ui/session';
 
-const cfg = (x: Partial<Cfg> = {}): Cfg => { const c: Cfg = { kind: 'war', mode: 'custom', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: true, share: false, rules: null, qrules: null, world: null, ...x }; settle(c, { mode: c.mode }); return c; };
+const cfg = (x: Partial<Cfg> = {}): Cfg => { const c: Cfg = { kind: 'war', mode: 'custom', shape: 'continent', seed: 4, tac: 'assault', size: 1, terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: true, share: false, rules: null, qrules: null, world: null, ...x }; settle(c, { mode: c.mode }); return c; };
 const map = (c: Cfg) => makeMap(c.seed, c.shape, c.world);
 const go = (c: Cfg, v: string) => { const w = editWorld(c, map(c), v); if (typeof w !== 'string') { Object.assign(c, { world: w }); settle(c, { world: w }); return ''; } return w; };
 const sound = (w: World) => { const n = w.cap.length; w.cap.forEach((c, i) => expect(w.own[c]).toBe(i)); expect(new Set(w.own).size).toBe(n); expect(w.team).toHaveLength(n); expect(new Set(teamsOf(w)).size).toBeGreaterThan(1); };
@@ -72,5 +72,26 @@ describe('나라 구성', () => {
       for (let k = 0; k < n; k++) expect(citiesOf(M.provs).filter((p) => p.home === k).length).toBeGreaterThan(1);
     }
     expect(seen.size).toBe(40); // 땅 모양은 시드마다 모두 다르다.
+  });
+  test('무작위 지도는 크기를 고를 수 있고, 다른 지도는 언제나 보통이다', () => {
+    for (let i = 0; i < 12; i++) for (const [s, n] of [['wild', 2], ['wild3', 3], ['wild4', 4]] as const) {
+      const all = ([0, 1, 2, 3] as const).map((z) => makeMap(i * 77, s, null, z));
+      expect(all[1]).toEqual(makeMap(i * 77, s));
+      all.forEach((M, z) => {
+        if (z) { expect(M.provs.length).toBeGreaterThan(all[z - 1].provs.length * 1.2); expect(citiesOf(M.provs).length).toBeGreaterThan(citiesOf(all[z - 1].provs).length); }
+        expect(new Set(M.provs.map((p) => p.name)).size).toBe(M.provs.length); expect(M.provs.every((p) => p.name && p.adj.length)).toBe(true);
+        for (let k = 0; k < n; k++) expect(M.provs.filter((p) => p.capital && p.home === k)).toHaveLength(1);
+      });
+    }
+    expect(makeMap(5, 'island', null, 3)).toEqual(makeMap(5, 'island'));
+  });
+  test('크기를 바꾸면 손대지 않은 편제와 기간만 따라 바뀐다', () => {
+    const c = cfg({ mode: 'classic', shape: 'wild' }); change(c, {}); expect(c.rules).toBeNull();
+    const r = baseRules('classic'); r.nations[0].prod = 200; r.nations[1].army = [{ inf: 5, arm: 1, art: 2, n: 3 }];
+    change(c, { rules: r }); change(c, { size: 3 });
+    expect([c.rules!.nations[0].prod, divCount('classic', c.rules, 0), divCount('classic', c.rules, 1), c.rules!.days]).toEqual([200, 16, 3, 60]);
+    const M = makeMap(c.seed, c.shape, null, c.size), S = newState(M, 1, 'classic', 1, c.rules); expect([S.size, S.endHour]).toEqual([3, 1440]);
+    change(c, { shape: 'lake' }); expect(c.size).toBe(1); expect([divCount('classic', c.rules, 0), c.rules!.days]).toEqual([8, 40]);
+    const q = cfg({ shape: 'wild', size: 2 }); change(q, { shape: 'wild' }); sound(q.world!); expect(q.world!.own.length).toBe(citiesOf(makeMap(q.seed, 'wild', null, 2).provs).length);
   });
 });

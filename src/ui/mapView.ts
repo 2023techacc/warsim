@@ -6,7 +6,8 @@ import type { Div, Side, State, WorldMap } from '../sim/types';
 import { TINT, UNIT, UNIT_L } from './colors';
 
 export const INK = '#24261b', GOLD = '#ffd23e';
-const SC = 2;
+/** 지형 그림의 배율. 큰 지도는 휴대폰이 그릴 수 있는 캔버스 크기를 넘지 않게 줄인다. */
+const scaleOf = (M: WorldMap) => Math.min(2, Math.sqrt(12e6 / (M.w * M.h)));
 const FONT = '"IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
 
 export class MapView {
@@ -88,7 +89,7 @@ export class MapView {
   /** 인쇄된 지형도 느낌의 바탕. 한 번만 그린다. */
   private paint() {
     const M = this.M, s = { rng: M.seed ^ 9 }, c = document.createElement('canvas');
-    c.width = M.w * SC; c.height = M.h * SC;
+    const SC = scaleOf(M); c.width = M.w * SC; c.height = M.h * SC;
     const g = c.getContext('2d')!; g.scale(SC, SC);
     g.fillStyle = '#6c98a4'; g.fillRect(0, 0, M.w, M.h);
     const coast = new Path2D();
