@@ -1,4 +1,5 @@
 import type { BotLevel, Terrain } from '../sim/types';
+import type { PlaceId } from './places';
 
 /** 전투 안의 편. 0은 서쪽, 1은 동쪽에서 나온다. 나라 번호와는 다르다. */
 export type TSide = 0 | 1;
@@ -38,14 +39,19 @@ export const GUNS: Record<Cls, Gun> = {
 /** 박격포가 닿는 가장 가까운 곳과 먼 곳. 바로 앞에는 못 쏜다. */
 export const LOB: [number, number] = [130, 640];
 
-export interface Wall { id: number; x: number; y: number; w: number; h: number; tall: boolean; kind: 'wall' | 'sandbag' | 'hedge' | 'log' | 'steel' | 'boat' | 'fort' | 'gate'; hp: number }
-export interface Blob { id: number; x: number; y: number; r: number; kind: 'tree' | 'rock'; cr: number }
+export interface Wall { id: number; x: number; y: number; w: number; h: number; tall: boolean; kind: 'wall' | 'sandbag' | 'hedge' | 'log' | 'steel' | 'boat' | 'fort' | 'gate' | 'crate' | 'hay' | 'stone' | 'fence' | 'stall' | 'wreck' | 'gun' | /** 총알과 시야를 막는 높은 것 */ 'block'; hp: number; /** 생김새와 색 */ look?: Look; c?: number }
+export type Look = 'engine' | 'wagon' | 'machine' | 'chimney' | 'container' | 'spire' | 'statue' | 'booth' | 'tower' | 'tent' | 'silo' | 'mill' | 'crane' | 'mine' | 'ruin' | 'column' | 'mast' | 'concrete' | 'light' | 'dish'
+  | 'bench' | 'grave' | 'fountain' | 'planter' | 'block' | 'trough' | 'cut' | 'rubble' | 'slit' | 'stall' | 'sack' | 'barrel' | 'shell' | 'fruit' | 'fish' | 'car' | 'cart' | 'ore' | 'gun' | 'skiff';
+/** 땅에 그려지기만 하는 것 */
+export interface Prop extends Box { k: 'rail' | 'track' | 'platform' | 'pave' | 'slab' | 'disc' | 'flag' | 'dirt' | 'grass' | 'ground' | 'garden' | 'furrow' | 'mound' | 'pit' | 'scree' | 'deck' | 'bench' | 'altar' | 'desk' | 'maptable' | 'radio' | 'belt' | 'straw' | 'saw' | 'planks' | 'stump' | 'fire' | 'net' | 'sign' | 'bar'; c: number }
+export interface Blob { id: number; x: number; y: number; r: number; kind: 'tree' | 'rock'; cr: number; /** 열매 나무 */ fruit?: boolean }
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Pos { x: number; y: number }
 /** owner -1은 주인 없는 거점. by는 지금 점령을 진행하는 편 */
-export interface Zone { x: number; y: number; r: number; name: string; owner: TSide | -1; by: TSide; prog: number; spots: Pos[] }
+export interface Zone { x: number; y: number; r: number; name: string; owner: TSide | -1; by: TSide; prog: number; spots: Pos[]; /** 어떤 장소인지 */ place?: PlaceId }
 export interface Field {
-  w: number; h: number; walls: Wall[]; blobs: Blob[]; trenches: Box[]; floors: Box[]; farms: (Box & { a: number })[];
+  /** 바닥 그림, 세로로 난 길, 걸어서 건너는 개울, 멀리 보이는 높은 곳 */ props?: Prop[]; lanes?: Box[]; shallow?: Box[]; high?: { x: number; y: number; r: number }[];
+  w: number; h: number; walls: Wall[]; blobs: Blob[]; trenches: Box[]; floors: (Box & { /** 바닥재 */ tone?: number })[]; farms: (Box & { a: number })[];
   craters: { x: number; y: number; r: number }[]; zones: Zone[]; road: Pos[]; water: Box | null; gate: Pos | null; cover: Pos[];
 }
 

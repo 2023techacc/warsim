@@ -17,6 +17,8 @@ export function lobAt(u: Pos, x: number, y: number): Pos {
   const d = Math.hypot(x - u.x, y - u.y) || 1, k = Math.max(LOB[0], Math.min(LOB[1], d)) / d;
   return { x: u.x + (x - u.x) * k, y: u.y + (y - u.y) * k };
 }
+/** 언덕 위에서 적을 알아보는 거리의 배율 */
+export const HIGH = 1.35;
 const ang = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** 선분이 사각형에 처음 닿는 비율(0~1). 닿지 않으면 -1 */
@@ -221,7 +223,7 @@ export class Battle {
       if (!this.humans.some((h) => h.side === me && !h.quit)) continue;
       const eyes = this.units.filter((u) => u.alive && u.side === me), R = this.s.night ? 330 : 640;
       const few = this.left((1 - me) as TSide) <= 4;
-      const look = (x: number, y: number, lim: number) => eyes.some((f) => Math.hypot(f.x - x, f.y - y) < lim && this.sees(f.x, f.y, x, y));
+      const look = (x: number, y: number, lim: number) => eyes.some((f) => Math.hypot(f.x - x, f.y - y) < lim * (this.f.high?.some((q) => Math.hypot(f.x - q.x, f.y - q.y) < q.r) ? HIGH : 1) && this.sees(f.x, f.y, x, y));
       for (const e of this.units) if (e.alive && e.side !== me && (few || look(e.x, e.y, this.t - e.lastShot < 1 ? 900 : R))) e.seen[me] = this.t + 0.8;
       for (const k of this.tanks) if (k.side === me || k.truck || look(k.x, k.y, 900)) k.seen[me] = this.t + 1.5;
     }
@@ -452,7 +454,7 @@ export class Battle {
   // ───────── 이동 ─────────
   move(u: Unit, dt: number) {
     const sea = this.f.water;
-    let slow = sea && u.x > sea.x && u.x < sea.x + sea.w ? 0.62 : 1;
+    let slow = (sea && u.x > sea.x && u.x < sea.x + sea.w) || (this.f.shallow?.some((q) => u.x > q.x && u.x < q.x + q.w) && Math.abs(u.y - this.roadY(u.x)) > 40) ? 0.62 : 1;
     for (const q of this.f.walls) if (!q.tall && u.x > q.x - 4 && u.x < q.x + q.w + 4 && u.y > q.y - 4 && u.y < q.y + q.h + 4) { slow *= 0.5; break; }
     u.x += u.vx * dt * slow; u.y += u.vy * dt * slow;
     u.step += Math.hypot(u.vx, u.vy) * dt * slow;

@@ -1,4 +1,5 @@
 import { rand, range, type RngBox } from '../sim/rng';
+import { PLACES, buildPlace, pickPlaces } from './places';
 import type { Box, Field, Pos, TacSetup, TSide, Wall, Zone } from './types';
 
 export const CELL = 24;
@@ -15,13 +16,12 @@ export function makeField(t: TacSetup): Field {
   const defSide = (1 - t.attacker) as TSide;
   const zone = (x: number, y: number, r: number, name: string, owner: TSide | -1) => f.zones.push({ x, y, r, name, owner, by: t.attacker, prog: 0, spots: [] });
   const sway = rand(s) < 0.5 ? 1 : -1;
-  if (raid) zone(fx(0.72), h * 0.5, 110, '탄약고', defSide);
+  const spots = ambush ? [] : pickPlaces(s, K, t.terrain), nm = spots.map((p) => (siege && p === 'plaza' ? '성안 광장' : siege && p === 'post' ? '바깥 진지' : PLACES[p].name));
+  if (raid) zone(fx(0.72), h * 0.5, 110, nm[0], defSide);
   else if (ambush) zone(fx(0.9), h * 0.5, 0, '보급대', defSide);
   else if (control) {
-    const nm = t.terrain === 'city' ? ['기차역', '중앙 광장', '시장'] : ['농가', '교차로', '언덕'];
     [[0.4, 0.2], [0.5, 0.5], [0.6, 0.8]].forEach(([a, b], i) => zone(w * a, h * (sway > 0 ? b : 1 - b), 120, nm[i], -1));
   } else {
-    const nm = siege ? ['바깥 진지', '성안 광장', '사령부'] : landing ? ['해변 진지', '해안 도로', '통신소'] : ['전방 진지', '중앙 진지', '지휘소'];
     (siege ? [0.3, 0.66, 0.87] : landing ? [0.43, 0.64, 0.85] : [0.37, 0.6, 0.83]).forEach((k, i) => zone(fx(k), h * (0.5 + (i === 1 ? -0.1 : 0.08) * sway), 125, nm[i], defSide));
   }
   if (landing) f.water = { x: dir === 1 ? 0 : w - 330, y: 0, w: 330, h };
@@ -29,7 +29,16 @@ export function makeField(t: TacSetup): Field {
   const wet = (x: number, m = 0) => landing && (dir === 1 ? x < 560 + m : x > w - 560 - m);
 
   const ry = h * (ambush ? 0.5 : range(s, 0.42, 0.58));
-  for (let x = -20; x <= w + 20; x += 60) f.road.push({ x, y: ry + Math.sin(x / 260 + t.seed) * 46 });
+  for (let x = -20; x <= w + 20; x += 60) {
+    let y = ry + Math.sin(x / 260 + t.seed) * 46;
+    // 길은 거점의 건물을 비켜 가고, 교차로나 다리는 한가운데를 지난다.
+    if (!ambush) f.zones.forEach((z, i) => {
+      const k = Math.abs(x - z.x) < 270 ? 0.5 + 0.5 * Math.cos(((x - z.x) / 270) * Math.PI) : 0, d = z.y > h / 2 ? -1 : 1;
+      const to = PLACES[spots[i]].road ? z.y : (y - z.y) * d < 178 ? z.y + d * 178 : y;
+      y += (to - y) * Math.min(1, k * 1.6);
+    });
+    f.road.push({ x, y });
+  }
   const roadY = (x: number) => f.road[Math.max(0, Math.min(f.road.length - 1, Math.round((x + 20) / 60)))].y;
 
   const boxes: Box[] = [];
@@ -65,15 +74,16 @@ export function makeField(t: TacSetup): Field {
   const nearZone = (x: number, y: number, m: number) => f.zones.some((z) => Math.hypot(z.x - x, z.y - y) < m);
   const many = (n: number, fn: () => void) => { const k = Math.round(n * (w * h) / (2400 * 1400)); for (let i = 0; i < k; i++) fn(); };
 
-  // 거점 시설: 모래주머니와 참호
-  if (!ambush) f.zones.forEach((z, i) => {
-    if (control ? i !== 1 : i === 2 || raid) house(z.x - 80 + dir * 20, z.y - 62 + (Math.abs(z.y - roadY(z.x)) < 110 ? (z.y > roadY(z.x) ? 110 : -110) : 0), 160, 124);
-    for (let a = 0; a < 7; a++) {
+  // 거점 시설: 이름에 맞는 장소, 모래주머니, 참호
+  f.zones.forEach((z, i) => {
+    if (ambush) return;
+    const from = f.walls.length, keep = buildPlace(f, s, z, spots[i], control ? (rand(s) < 0.5 ? 1 : -1) : dir);
+    const touch = (x: number, y: number, ww: number, hh: number) => [...f.walls.slice(from), ...f.floors].some((o) => x < o.x + o.w + 9 && x + ww + 9 > o.x && y < o.y + o.h + 9 && y + hh + 9 > o.y) || f.blobs.some((o) => x < o.x + o.r + 9 && x + ww > o.x - o.r - 9 && y < o.y + o.r + 9 && y + hh > o.y - o.r - 9);
+    if (!PLACES[spots[i]].open) for (let a = 0; a < 7; a++) {
       const ang = (a / 7) * Math.PI * 2 + 0.3;
       if (rand(s) < 0.18) continue;
-      const cx = z.x + Math.cos(ang) * 92, cy = z.y + Math.sin(ang) * 92;
-      const vert = Math.abs(Math.cos(ang)) > 0.7;
-      addWall({ x: cx - (vert ? 7 : 27), y: cy - (vert ? 27 : 7), w: vert ? 14 : 54, h: vert ? 54 : 14, tall: false, kind: 'sandbag' });
+      const cx = z.x + Math.cos(ang) * 92, cy = z.y + Math.sin(ang) * 92, vert = Math.abs(Math.cos(ang)) > 0.7, ww = vert ? 14 : 54, hh = vert ? 54 : 14;
+      if (!touch(cx - ww / 2, cy - hh / 2, ww, hh)) addWall({ x: cx - ww / 2, y: cy - hh / 2, w: ww, h: hh, tall: false, kind: 'sandbag' });
     }
     if (t.trench > 0.2 && !control && !(siege && i > 0)) {
       const tx = z.x - dir * 165, n = Math.round(3 + t.trench * 4) + (landing && i === 0 ? 3 : 0);
@@ -83,7 +93,10 @@ export function makeField(t: TacSetup): Field {
         if (k < n - 1) f.trenches.push({ x: tx - 15, y: y + 58, w: 52, h: 28 });
       }
     }
+    boxes.push(...keep);
   });
+  /** 여기까지는 일부러 놓은 것이라 나중에 치우지 않는다. */
+  const built = f.walls.length;
 
   const T = t.terrain, town = T === 'city' || siege;
   /** 공성전은 성 안쪽만 시가지다. */
@@ -120,7 +133,8 @@ export function makeField(t: TacSetup): Field {
     const x = range(s, 160, w - 160), y = range(s, 40, h - 40);
     if (clear(x, y, 20) && !(f.water && x > f.water.x - 20 && x < f.water.x + f.water.w + 20)) f.craters.push({ x, y, r: range(s, 20, 36) });
   });
-  f.walls = f.walls.filter((q) => q.tall || clear(q.x + q.w / 2, q.y + q.h / 2, 4));
+  const dug = (q: Box) => f.trenches.some((o) => q.x < o.x + o.w + 4 && q.x + q.w > o.x - 4 && q.y < o.y + o.h + 4 && q.y + q.h > o.y - 4);
+  f.walls = f.walls.filter((q) => q.tall || (q.id < built ? !dug(q) : clear(q.x + q.w / 2, q.y + q.h / 2, 4)));
 
   for (const z of f.zones) collectSpots(f, z, dir);
   if (ambush) {
@@ -137,14 +151,18 @@ function collectSpots(f: Field, z: Zone, dir: number) {
   for (const q of f.walls) {
     const cx = q.x + q.w / 2, cy = q.y + q.h / 2;
     if (Math.hypot(cx - z.x, cy - z.y) > R) continue;
-    if (q.w < 20) z.spots.push({ x: cx + dir * 20, y: cy }, { x: cx - dir * 20, y: cy });
-    else z.spots.push({ x: cx, y: cy + 20 }, { x: cx, y: cy - 20 });
+    if (q.kind === 'block') z.spots.push({ x: q.x - 14, y: cy }, { x: q.x + q.w + 14, y: cy }, { x: cx, y: q.y - 14 }, { x: cx, y: q.y + q.h + 14 });
+    else if (q.w < 20) z.spots.push({ x: cx + dir * 20, y: cy }, { x: cx - dir * 20, y: cy });
+    else z.spots.push({ x: cx, y: cy + q.h / 2 + 13 }, { x: cx, y: cy - q.h / 2 - 13 });
   }
   for (const b of f.blobs) if (Math.hypot(b.x - z.x, b.y - z.y) < R) z.spots.push({ x: b.x + dir * (b.r + 13), y: b.y }, { x: b.x - dir * (b.r + 13), y: b.y });
   for (const c of f.craters) if (Math.hypot(c.x - z.x, c.y - z.y) < R) z.spots.push({ x: c.x, y: c.y });
   for (let k = 0; k < 8; k++) z.spots.push({ x: z.x + Math.cos(k * 0.785) * 55, y: z.y + Math.sin(k * 0.785) * 55 });
+  // 방 안에는 일부만 선다. 모두 들어앉으면 밖에서 밀어낼 길이 없다.
+  let n = 0; const indoors = (p: Pos) => f.floors.some((r) => r.tone !== undefined && p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h);
   z.spots = z.spots.filter((p) => p.x > 15 && p.y > 15 && p.x < f.w - 15 && p.y < f.h - 15
-    && !f.walls.some((q) => q.tall && p.x > q.x - 10 && p.x < q.x + q.w + 10 && p.y > q.y - 10 && p.y < q.y + q.h + 10));
+    && !f.walls.some((q) => q.tall && p.x > q.x - 10 && p.x < q.x + q.w + 10 && p.y > q.y - 10 && p.y < q.y + q.h + 10)
+    && !(indoors(p) && n++ % 4));
 }
 
 // ───────── 길찾기 ─────────

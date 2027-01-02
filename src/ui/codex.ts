@@ -2,6 +2,7 @@ import { hostile, newState } from '../sim/engine';
 import { quickSetup } from '../sim/bridge';
 import { makeMap } from '../sim/map';
 import type { ModeId, ShapeId, State, WorldMap } from '../sim/types';
+import { PLACES, buildPlace, type PlaceId } from '../tac/places';
 import { draw, minimap, paintGround } from '../tac/render';
 import { Battle } from '../tac/sim';
 import { CLASSES, type Cls, type Field, type TacKind, type Unit, type Wall } from '../tac/types';
@@ -32,6 +33,9 @@ function paintScene(c: HTMLCanvasElement, q: Scene) {
 const wall = (kind: Wall['kind'], x: number, y: number, w: number, h: number) => (f: Field) => { f.walls.push({ id: f.walls.length, x: CX + x, y: CY + y, w, h, kind, tall: kind === 'wall' || kind === 'fort' || kind === 'gate', hp: 0 }); };
 const all = (...a: ((f: Field) => void)[]) => (f: Field) => a.forEach((g) => g(f));
 const blob = (kind: 'tree' | 'rock', x: number, y: number, r: number, cr = r) => (f: Field) => { f.blobs.push({ id: f.blobs.length, x: CX + x, y: CY + y, r, kind, cr }); };
+const put = (kind: Wall['kind'], x: number, y: number, w: number, h: number, look?: Wall['look'], c?: number) => (f: Field) => { wall(kind, x, y, w, h)(f); Object.assign(f.walls[f.walls.length - 1], { look, c, tall: kind === 'block' }); };
+/** 장소 하나를 통째로 짓는다. 바닷가 장소는 땅을 모래로 둔다. */
+const place = (id: PlaceId) => (f: Field) => { const z: Field['zones'][number] = { x: CX, y: CY, r: 120, name: '', owner: -1, by: 0, prog: 0, spots: [] }; f.zones.push(z); if (PLACES[id].road) f.road = [{ x: -20, y: CY }, { x: CX * 2 + 20, y: CY }]; buildPlace(f, { rng: 7 }, z, id, 1, 1); f.zones = []; };
 const beach = (f: Field) => { f.w = 900; f.water = { x: 0, y: 0, w: CX - 30, h: 400 }; };
 const UP = -Math.PI / 2;
 const SCENES: Record<string, Scene> = {
@@ -42,6 +46,16 @@ const SCENES: Record<string, Scene> = {
   hedge: { z: 1.6, set: all(wall('hedge', -80, -8, 160, 16)), men: [[-10, 24, UP, 'rifle', 0, true]] },
   steel: { z: 1.9, set: all((f) => { f.w = 900; f.water = { x: 0, y: 0, w: CX - 140, h: 400 }; }, wall('steel', 2, -32, 34, 30), wall('steel', 10, 26, 34, 30)), men: [[-16, -16, 0, 'rifle', 0, true]] },
   boat: { z: 1.5, set: all(beach, wall('boat', -62, -20, 80, 40)), men: [[36, -6, Math.PI, 'rifle', 1], [-20, 36, 0]] },
+  stone: { z: 1.5, set: all(put('stone', 2, -60, 13, 62), put('stone', -66, 34, 46, 11, 'bench'), put('stone', 44, 20, 20, 10, 'grave'), put('stone', 38, -44, 46, 18, 'planter')), men: [[-15, -28, 0, 'rifle', 0, true]] },
+  crate: { z: 1.9, set: all(put('crate', 2, -26, 24, 24), put('crate', 6, 4, 22, 22, 'shell'), put('crate', 44, -14, 20, 20, 'barrel'), put('crate', -60, 20, 20, 20, 'sack')), men: [[-14, -14, 0, 'rifle', 0, true]] },
+  wreck: { z: 1.5, set: all(put('wreck', 6, -36, 28, 58, 'car'), put('wreck', -76, 24, 46, 24, 'cart')), men: [[-10, -8, 0, 'rifle', 0, true]] },
+  gun: { z: 1.6, set: all(put('gun', -20, -12, 52, 24, 'gun', -1), put('sandbag', 46, -30, 14, 58)), men: [[-50, 16, 0, 'rifle', 0, true]] },
+  hay: { z: 1.9, set: all(put('hay', 0, -22, 30, 30), put('hay', 34, 14, 28, 28)), men: [[-14, -7, 0, 'rifle', 0, true]] },
+  stall: { z: 1.6, set: all(put('stall', -54, -14, 50, 24, 'stall', 0), put('stall', 14, -14, 50, 24, 'stall', 1)), men: [[-30, 24, UP, 'rifle', 0, true]] },
+  fence: { z: 1.6, set: all(put('fence', -80, -4, 160, 7)), men: [[-10, 18, UP, 'rifle', 0, true]] },
+  block: { z: 1, set: all(put('block', -120, -46, 84, 32, 'container', 1), put('block', -10, -48, 56, 42, 'tent', 1), put('block', 84, -40, 38, 38, 'tower'), put('block', -96, 30, 92, 34, 'engine')), men: [[-26, 16, 0], [40, 24, 0.2]] },
+  high: { z: 0.62, set: place('hill'), men: [[10, 10, 0], [30, 30, 0.3]] },
+  shallow: { z: 0.7, set: place('bridge'), men: [[-20, 10, 0], [0, 78, 0], [-10, -76, 0]] },
   rock: { z: 1.9, set: all(blob('rock', 10, -6, 23), blob('rock', 62, 34, 14)), men: [[-24, -4, 0, 'rifle', 0, true]] },
   tree: { z: 1.35, set: all(blob('tree', -44, -6, 8, 44), blob('tree', 62, 22, 7, 36)), men: [[14, -44, 0.4]] },
   house: { z: 1.1, set: all((f) => { f.floors.push({ x: CX - 84, y: CY - 58, w: 168, h: 116 }); }, wall('wall', -84, -58, 70, 11), wall('wall', 28, -58, 56, 11), wall('wall', -84, 47, 100, 11), wall('wall', 58, 47, 26, 11), wall('wall', -84, -58, 11, 116), wall('wall', 73, -58, 11, 40), wall('wall', 73, 20, 11, 38)), men: [[-20, 10, UP], [50, 2, 0, 'mg']] },
@@ -57,6 +71,7 @@ const SCENES: Record<string, Scene> = {
   nade: { z: 2, then: (b) => { b.nades.push({ x: CX + 20, y: CY, sx: CX + 120, sy: CY, tx: CX + 20, ty: CY, t: 1, dur: 1.35, side: 1, by: 0 }); }, men: [[-50, 6, Math.PI]] },
   lob: { z: 1.1, then: (b) => { b.nades.push({ x: CX + 26, y: CY + 10, sx: CX + 300, sy: CY, tx: CX, ty: CY + 20, t: 1.8, dur: 2.1, side: 1, by: 0, lob: true }); }, men: [[-100, 30, Math.PI]] },
   shots: { z: 1.3, then: (b) => { const s = (x: number, y: number, v: number, side: 0 | 1) => b.bullets.push({ x: CX + x, y: CY + y, vx: v, vy: 0, side, by: 0, dmg: 0, left: 1, gone: 99, skip: new Set(), rocket: false }); s(-10, -24, 1250, 0); s(40, -22, 1250, 0); s(-20, 26, -1250, 1); s(30, 29, -1250, 1); }, men: [[-94, -24, 0], [94, 28, Math.PI, 'rifle', 1]] },
+  ...Object.fromEntries((Object.keys(PLACES) as PlaceId[]).map((k) => [`p-${k}`, { z: 0.64, set: place(k), men: [[-6, 6, 0], [-22, -14, 0.2]] } as Scene])),
   ...Object.fromEntries(CLASSES.map((c) => [c, { z: 3.2, men: [[-5, 0, -0.35, c]] } as Scene])),
 };
 

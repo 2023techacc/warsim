@@ -1,4 +1,6 @@
 import { DIG_BONUS, DIG_HOURS, MAX_STACK, SHELL_GAP, SHELL_GUNS, TERRAIN_BONUS } from '../sim/engine';
+import { HIGH } from '../tac/sim';
+import { PLACES, type PlaceId } from '../tac/places';
 import { COVER, WALL_NAME, stops } from '../tac/hide';
 import { GUNS, KINDS, type Cls, type Field, type TacKind, type Tank } from '../tac/types';
 
@@ -33,6 +35,14 @@ export const FIELD: Group[] = [
     { id: 'sandbag', name: WALL_NAME.sandbag, text: '거점 둘레에 쌓은 낮은 담입니다. 바짝 붙으면 내 총알은 넘어가고 적의 총알은 막힙니다. 적과 나 사이에 있어야 쓸모가 있습니다.', facts: block('sandbag') },
     { id: 'log', name: WALL_NAME.log, text: '숲에 흔한 낮은 엄폐물입니다. 쓰는 법은 모래주머니와 같습니다.', facts: block('log') },
     { id: 'hedge', name: WALL_NAME.hedge, text: '들판에 늘어선 초록 덤불입니다. 총알이 많이 뚫고 들어오니 급할 때만 쓰십시오.', facts: block('hedge') },
+    { id: 'stone', name: '돌담과 돌', text: '돌담, 묘비, 돌 의자, 화단, 콘크리트 턱, 허물어진 벽처럼 돌로 된 낮은 것입니다. 낮은 엄폐물 가운데 가장 든든합니다.', facts: block('stone') },
+    { id: 'crate', name: '상자와 통', text: '나무 상자, 포탄 상자, 자루, 나무통입니다. 작아서 한 명이 숨기에 알맞습니다.', facts: block('crate') },
+    { id: 'wreck', name: '부서진 차와 수레', text: '길가에 버려진 차, 짐수레, 광차입니다. 길 위에서 거의 유일한 엄폐물입니다.', facts: block('wreck') },
+    { id: 'gun', name: WALL_NAME.gun, text: '포 진지에 놓인 포입니다. 직접 쏠 수는 없고 뒤에 숨을 수 있습니다.', facts: block('gun') },
+    { id: 'hay', name: WALL_NAME.hay, text: '농가와 목장의 둥근 짚 더미입니다. 모래주머니보다 조금 약합니다.', facts: block('hay') },
+    { id: 'stall', name: WALL_NAME.stall, text: '시장의 천막 친 가게입니다. 숨을 수는 있지만 얇아서 많이 뚫립니다.', facts: block('stall') },
+    { id: 'fence', name: WALL_NAME.fence, text: '말뚝과 널로 된 낮은 울타리입니다. 걸음이 느려지고 총알은 거의 못 막으니 여기서 멈추지 마십시오.', facts: block('fence') },
+    { id: 'block', name: '높은 구조물', text: '화물 상자, 천막, 기관차, 기계, 안테나, 탑처럼 사람 키보다 높은 것입니다. 건물 벽처럼 넘겨 쏠 수 없으니 모퉁이에서 쏘십시오.', facts: '총알도 시야도 막음' },
     { id: 'steel', name: WALL_NAME.steel, text: '상륙전 해변에 박힌 쇠기둥입니다. 모래사장에서 몸을 숨길 몇 안 되는 곳입니다.', facts: block('steel') },
     { id: 'boat', name: WALL_NAME.boat, text: '물가에 닿은 배입니다. 낮은 담처럼 뒤에 숨을 수 있습니다.', facts: block('boat') },
     { id: 'rock', name: '바위', text: '총알을 모두 막습니다. 바짝 붙어 쏘면 내 총알은 넘어갑니다. 적이 어디 있는지는 바위 너머로도 보입니다.', facts: '총알을 모두 막음' },
@@ -40,9 +50,12 @@ export const FIELD: Group[] = [
     { id: 'house', name: '건물', text: '벽이 총알과 시야를 모두 막습니다. 벽이 끊긴 곳이 문이나 포탄 구멍이라 그리로 드나들고 쏩니다.', facts: '벽은 총알도 시야도 막음' },
   ] },
   { name: '헷갈리기 쉬운 땅', list: [
+    { id: 'high', name: '높은 곳', text: '언덕이나 등대 둘레처럼 밝은색으로 솟은 땅입니다. 위에 서 있으면 적이 더 멀리서부터 보입니다.', facts: `적을 알아보는 거리 ${pct(HIGH - 1)} 늘어남` },
+    { id: 'shallow', name: '개울', text: '걸어서 건널 수 있지만 느려집니다. 다리 위로 지나면 느려지지 않는 대신 적도 그리로 몰립니다.', facts: '물속에서는 이동이 느려짐' },
     { id: 'scar', name: '폭발 자국', text: '폭발이 남긴 검은 그을음입니다. 포탄 구덩이와 비슷해 보여도 숨을 수 없습니다.', facts: '막아 주지 않음' },
     { id: 'sea', name: '바다', text: '상륙전에서 물에 들어가면 느려집니다. 숨을 곳도 없으니 빨리 벗어나십시오.', facts: '이동이 느려짐' },
   ] },
+  { name: '장소', list: (Object.keys(PLACES) as PlaceId[]).map((k) => ({ id: `p-${k}`, name: PLACES[k].name, text: PLACES[k].desc })) },
   { name: '성', list: [
     { id: 'gate', name: WALL_NAME.gate, text: '나무로 된 큰 문입니다. 총으로는 부서지지 않고 수류탄, 로켓, 박격포, 포격, 전차포로 부숩니다.', facts: '폭발로만 부서짐' },
     { id: 'fort', name: WALL_NAME.fort, text: '공성전에서 길을 막는 두꺼운 벽입니다. 한 칸만 무너뜨려도 그리로 들어갈 수 있습니다.', facts: '폭발로만 부서짐' },
@@ -128,5 +141,8 @@ export function inField(f: Field, tanks: Pick<Tank, 'truck' | 'hp'>[]): Set<stri
   if (f.trenches.length) s.add('trench');
   if (f.craters.length) s.add('crater');
   if (f.water) s.add('sea');
+  if (f.shallow?.length) s.add('shallow');
+  if (f.high?.length) s.add('high');
+  for (const z of f.zones) if (z.place) s.add(`p-${z.place}`);
   return s;
 }

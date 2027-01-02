@@ -1,5 +1,6 @@
 import { rand, range } from '../sim/rng';
 import { COAT, COAT_D, DOT, HELM, MARK } from '../ui/colors';
+import { paintFloor, paintLand, paintLanes, paintOver, paintPaving, paintThing } from './scenery';
 import type { Battle } from './sim';
 import type { Human, Pos, Tank, TSide, Unit } from './types';
 
@@ -44,6 +45,8 @@ export function paintGround(b: Battle): HTMLCanvasElement {
       g.lineTo(d > 0 ? 0 : f.w, f.h); g.fill();
     }
   }
+  const sc = { rng: b.s.seed ^ 913 };
+  paintLand(g, f, sc); paintLanes(g, f);
   const road = (w: number, col: string) => { g.strokeStyle = col; g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); f.road.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p.x, p.y)); g.stroke(); };
   if (!f.water) { road(58, '#857852'); road(50, '#b5a57a'); road(30, '#a8986d'); road(22, '#b5a57a'); }
   for (let i = 0; i < 5200 * few; i++) {
@@ -52,6 +55,7 @@ export function paintGround(b: Battle): HTMLCanvasElement {
     g.strokeStyle = rand(s) < 0.5 ? 'rgba(50,58,28,.35)' : 'rgba(225,220,160,.25)'; g.lineWidth = 1.2;
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + range(s, -3, 3), y - range(s, 3, 7)); g.stroke();
   }
+  paintPaving(g, f, sc);
   for (const k of f.craters) {
     g.fillStyle = 'rgba(70,58,38,.35)'; blob(k.x, k.y, k.r * 1.15);
     g.fillStyle = '#6d5b3e'; blob(k.x, k.y, k.r * 0.85); g.fillStyle = '#55462f'; blob(k.x - 2, k.y - 2, k.r * 0.6);
@@ -60,11 +64,13 @@ export function paintGround(b: Battle): HTMLCanvasElement {
   g.fillStyle = '#6b573a'; for (const t of f.trenches) for (let y = t.y + 6; y < t.y + t.h - 4; y += 11) g.fillRect(t.x + 5, y, t.w - 10, 5);
   for (const r of f.floors) {
     g.fillStyle = 'rgba(30,26,18,.3)'; g.fillRect(r.x + 9, r.y + 11, r.w, r.h);
+    if (r.tone !== undefined) { paintFloor(g, r, r.tone); continue; }
     g.fillStyle = b.s.terrain === 'city' || b.s.kind === 'siege' ? '#77695a' : '#8a6b48'; g.fillRect(r.x, r.y, r.w, r.h);
     g.strokeStyle = 'rgba(0,0,0,.16)'; g.lineWidth = 1.5; g.beginPath();
     for (let y = r.y + 14; y < r.y + r.h; y += 14) { g.moveTo(r.x, y); g.lineTo(r.x + r.w, y); } g.stroke();
     for (let i = 0; i < 9; i++) { g.fillStyle = i & 1 ? '#5b4f43' : '#a2937f'; const z = range(s, 3, 9); g.fillRect(r.x + 14 + rand(s) * (r.w - 34), r.y + 14 + rand(s) * (r.h - 34), z, z * 0.8); }
   }
+  paintOver(g, f);
   return c;
 }
 
@@ -176,6 +182,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   // 낮은 엄폐물
   for (const q of f.walls) {
     if (q.tall || !vis(q.x, q.y) && !vis(q.x + q.w, q.y + q.h)) continue;
+    if (paintThing(g, q, b.t)) continue;
     g.fillStyle = 'rgba(20,18,10,.3)'; g.fillRect(q.x + 4, q.y + 5, q.w, q.h);
     if (q.kind === 'steel') {
       g.lineCap = 'round';
@@ -204,6 +211,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   for (const u of b.units) if (u.alive && vis(u.x, u.y) && sees(u)) soldier(g, u, b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side], u === p, !spy && u.side === me && u.squad === p.squad && u.hu < 0, b.t);
   for (const q of f.walls) {
     if (!q.tall || !vis(q.x, q.y) && !vis(q.x + q.w, q.y + q.h)) continue;
+    if (paintThing(g, q, b.t)) continue;
     g.fillStyle = 'rgba(20,18,10,.28)'; g.fillRect(q.x + 5, q.y + 7, q.w, q.h);
     if (q.kind === 'fort') {
       g.fillStyle = '#4b463d'; g.fillRect(q.x, q.y, q.w, q.h); g.fillStyle = '#8d8676'; g.fillRect(q.x + 2, q.y, q.w - 7, q.h);
@@ -258,6 +266,7 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
     g.fillStyle = dark ? '#4c5335' : '#39512a'; g.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.257 + k.x; g.moveTo(k.x + 99, k.y); g.arc(k.x + Math.cos(a) * k.cr * 0.4, k.y + Math.sin(a) * k.cr * 0.4, k.cr * 0.62, 0, 7); } g.fill();
     g.fillStyle = dark ? '#68704a' : '#54713a'; g.beginPath(); g.arc(k.x - k.cr * 0.2, k.y - k.cr * 0.25, k.cr * 0.55, 0, 7); g.fill();
     g.fillStyle = dark ? '#7d8459' : '#6f8d49'; g.beginPath(); g.arc(k.x - k.cr * 0.32, k.y - k.cr * 0.38, k.cr * 0.26, 0, 7); g.fill();
+    if (k.fruit) { g.fillStyle = '#c8452f'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * 2.4 + k.x, r = k.cr * (0.25 + (i % 3) * 0.24), x = k.x + Math.cos(a) * r, y = k.y + Math.sin(a) * r; g.moveTo(x + 2.6, y); g.arc(x, y, 2.6, 0, 7); } g.fill(); }
     g.globalAlpha = 1; g.fillStyle = '#4e3a24'; if (near) { g.beginPath(); g.arc(k.x, k.y, k.r, 0, 7); g.fill(); }
   }
   for (const s of b.incoming) {
@@ -271,8 +280,9 @@ export function draw(g: CanvasRenderingContext2D, b: Battle, ground: HTMLCanvasE
   const od = h.order;
   if (od.k === 'go' && h.rank >= 4) { g.strokeStyle = '#ffd23e'; g.lineWidth = 2.5; g.beginPath(); g.arc(od.x, od.y, 12, 0, 7); g.moveTo(od.x, od.y - 18); g.lineTo(od.x, od.y + 18); g.moveTo(od.x - 18, od.y); g.lineTo(od.x + 18, od.y); g.stroke(); }
 
-  // 함께 싸우는 사람의 이름
+  // 거점 이름과 함께 싸우는 사람의 이름
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = `700 ${13 / cam.z}px "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif`; g.lineJoin = 'round';
+  if (!ambush) f.zones.forEach((z, i) => { if (z.name && (control || i === b.zone) && vis(z.x, z.y)) { g.lineWidth = 4 / cam.z; g.strokeStyle = '#20231a'; g.strokeText(z.name, z.x + 12, z.y - 56); g.fillStyle = '#fff6d6'; g.fillText(z.name, z.x + 12, z.y - 56); } });
   for (const o of b.humans) { const u = b.units[o.unit]; if (o.quit || o === h || (!spy && o.side !== me) || !u?.alive || !vis(u.x, u.y)) continue; g.lineWidth = 4 / cam.z; g.strokeStyle = '#20231a'; g.strokeText(o.name, u.x, u.y - 20); g.fillStyle = '#ffe48a'; g.fillText(o.name, u.x, u.y - 20); }
 
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -308,9 +318,12 @@ export function minimap(c: HTMLCanvasElement, b: Battle, hu: number, pin: Pos | 
   c.height = Math.round(b.f.h * k);
   g.fillStyle = GROUND[b.s.terrain][2]; g.fillRect(0, 0, c.width, c.height);
   if (b.f.water) { g.fillStyle = '#5b8b9a'; g.fillRect(b.f.water.x * k, 0, b.f.water.w * k, c.height); }
+  g.fillStyle = '#5b8b9a'; for (const q of b.f.shallow ?? []) g.fillRect(q.x * k, 0, q.w * k, c.height);
+  g.fillStyle = '#b5a57a'; for (const q of b.f.lanes ?? []) g.fillRect((q.x + q.w / 2) * k - 2, 0, 4, c.height);
+  g.fillStyle = '#5a4f3e'; for (const q of b.f.props ?? []) if (q.k === 'rail') g.fillRect(0, (q.y + q.h / 2) * k - 1.5, c.width, 3);
   g.strokeStyle = '#b5a57a'; g.lineWidth = 4; g.beginPath(); b.f.road.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p.x * k, p.y * k)); g.stroke();
   g.fillStyle = '#d8ccb0'; for (const r of b.f.floors) g.fillRect(r.x * k, r.y * k, r.w * k, r.h * k);
-  g.fillStyle = '#6d6655'; for (const q of b.f.walls) if (q.kind === 'fort') g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); else if (q.kind === 'gate') { g.fillStyle = '#c99a5b'; g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); g.fillStyle = '#6d6655'; }
+  g.fillStyle = '#6d6655'; for (const q of b.f.walls) if (q.kind === 'block') g.fillRect(q.x * k, q.y * k, q.w * k, q.h * k); else if (q.kind === 'fort') g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); else if (q.kind === 'gate') { g.fillStyle = '#c99a5b'; g.fillRect(q.x * k - 1, q.y * k, q.w * k + 2, q.h * k); g.fillStyle = '#6d6655'; }
   if (b.s.kind !== 'ambush') b.f.zones.forEach((z, i) => { const on = control || i === b.zone; g.strokeStyle = on ? '#ffd23e' : '#fff8'; g.lineWidth = on ? 3 : 1.5; g.fillStyle = (z.owner < 0 ? '#b9b39a' : COAT[nat[z.owner]]) + '99'; g.beginPath(); g.arc(z.x * k, z.y * k, z.r * k, 0, 7); g.fill(); g.stroke(); });
   const dot = (x: number, y: number, r: number, col: string) => { g.fillStyle = '#1c1c14'; g.beginPath(); g.arc(x * k, y * k, r + 1, 0, 7); g.fill(); g.fillStyle = col; g.beginPath(); g.arc(x * k, y * k, r, 0, 7); g.fill(); };
   for (const u of b.units) if (u.alive && (spy || u.side === me || u.seen[me] > b.t)) dot(u.x, u.y, 2.4, DOT[b.s.sides[u.side].squads?.[u.squad]?.nation ?? nat[u.side]]);

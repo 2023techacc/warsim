@@ -1,10 +1,15 @@
-import type { Field, Pos, Wall } from './types';
+import type { Field, Look, Pos, Wall } from './types';
 
-/** 낮은 엄폐물이 총알을 막는 정도. 산울타리는 덜 막는다. */
-export const stops = (kind: string) => (kind === 'hedge' ? 0.3 : 0.6);
+/** 낮은 엄폐물이 총알을 막는 정도. 적지 않은 것은 0.6이다. */
+const STOPS: Record<string, number> = { fence: 0.15, hedge: 0.3, stall: 0.35, hay: 0.5, stone: 0.7 };
+export const stops = (kind: string) => STOPS[kind] ?? 0.6;
 /** 서 있을 때와 숙였을 때 총알을 흘려보낼 확률 */
 export const COVER = { trench: [0.5, 0.7], crater: [0.25, 0.5], open: [0, 0.22] } as const;
-export const WALL_NAME: Record<Wall['kind'], string> = { wall: '건물 벽', sandbag: '모래주머니', hedge: '산울타리', log: '통나무', steel: '강철 장애물', boat: '상륙정', fort: '성벽', gate: '성문' };
+export const WALL_NAME: Record<Wall['kind'], string> = { wall: '건물 벽', sandbag: '모래주머니', hedge: '산울타리', log: '통나무', steel: '강철 장애물', boat: '상륙정', fort: '성벽', gate: '성문',
+  crate: '나무 상자', hay: '건초 더미', stone: '돌담', fence: '나무 울타리', stall: '좌판', wreck: '부서진 차', gun: '야포', block: '높은 구조물' };
+/** 같은 종류라도 생김새에 따라 부르는 이름 */
+const LOOK_NAME: Partial<Record<Look, string>> = { bench: '돌 의자', grave: '묘비', fountain: '분수', planter: '화단', block: '콘크리트 턱', trough: '물통', cut: '돌덩이', rubble: '허물어진 벽', slit: '총안', sack: '자루 더미', barrel: '나무통', shell: '포탄 상자', fruit: '과일 상자', fish: '생선 상자', cart: '수레', ore: '광차', skiff: '고깃배' };
+export const nameOfWall = (q: Pick<Wall, 'kind' | 'look'>) => (q.look && LOOK_NAME[q.look]) || WALL_NAME[q.kind];
 /** 지금 서 있는 곳이 무엇이고 얼마나 막아 주는지. 전투 화면 아래에 보여 준다. */
 export function shelter(f: Field, x: number, y: number, crouch: boolean): { name: string; note: string } {
   const dodge = (c: readonly [number, number]) => `총알 ${Math.round(c[crouch ? 1 : 0] * 100)}% 피함`;
@@ -16,8 +21,9 @@ export function shelter(f: Field, x: number, y: number, crouch: boolean): { name
     const d = Math.hypot(Math.max(q.x - x, 0, x - q.x - q.w), Math.max(q.y - y, 0, y - q.y - q.h));
     if (d < best) { best = d; low = q; }
   }
-  if (low) return { name: `${WALL_NAME[low.kind]} 옆`, note: `건너편 총알 ${Math.round(stops(low.kind) * 100)}% 막음${crouch ? `, 숙여서 ${COVER.open[1] * 100}% 피함` : ''}` };
+  if (low) return { name: `${nameOfWall(low)} 옆`, note: `건너편 총알 ${Math.round(stops(low.kind) * 100)}% 막음${crouch ? `, 숙여서 ${COVER.open[1] * 100}% 피함` : ''}` };
   if (f.floors.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h)) return { name: '건물 안', note: '벽이 총알을 막음' };
+  if (!crouch && f.high?.some((q) => Math.hypot(x - q.x, y - q.y) < q.r)) return { name: '높은 곳', note: '적이 더 멀리서 보임' };
   return { name: crouch ? '숙임' : '엄폐 없음', note: crouch ? dodge(COVER.open) : '' };
 }
 /** 숙인 채 (x, y)에 있을 때 (tx, ty)에서 오는 총알을 피할 확률. 낮은 담은 적과 나 사이에 있어야 쓸모가 있다. */

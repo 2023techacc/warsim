@@ -65,7 +65,7 @@ function shape(t: TacSetup): TacSetup {
   const a = t.sides[t.attacker], d = t.sides[1 - t.attacker];
   if (t.kind === 'raid') { Object.assign(a, { tickets: 12, tanks: 0, strikes: 0, shells: 0 }); Object.assign(d, { tickets: 9, tanks: 0, strikes: 0, shells: 0 }); t.night = true; }
   if (t.kind === 'ambush') { Object.assign(a, { tickets: 10, tanks: 0, strikes: 0, shells: 0 }); Object.assign(d, { tickets: 16, tanks: 0, strikes: 0, shells: 0 }); if (t.terrain === 'city') t.terrain = 'forest'; t.trench = 0; }
-  if (t.kind === 'landing') { a.tanks = 0; d.tanks = Math.min(1, d.tanks); a.tickets = Math.round(a.tickets * 1.15); t.trench = Math.max(0.5, t.trench); }
+  if (t.kind === 'landing') { a.tanks = 0; d.tanks = Math.min(1, d.tanks); a.tickets = Math.round(a.tickets * 1.3); t.trench = Math.max(0.5, t.trench); }
   if (t.kind === 'siege') { a.tickets = Math.round(a.tickets * 1.15); a.tanks = Math.max(1, a.tanks); d.tanks = Math.min(1, d.tanks); }
   return t;
 }
