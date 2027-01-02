@@ -17,7 +17,7 @@ export function foresee(S: State, M: WorldMap, side: Side) {
   if (dreaming || S.hour < 2 || (S.hour + side) % 2) return;
   const boss = (lv: 'S' | 'C', i: number) => S.seats[seatId(S, side, lv, i)].human;
   // 사람이 지휘하는 사단은 그 명령을 따른다.
-  const free = boss('S', 0) ? [] : divsOf(S, side).filter((d) => d.alive && !seatOfDiv(S, d).human && !boss('C', d.corps) && seatLevel(S, seatOfDiv(S, d)) === 3 && !locked(S, d) && !(battleOf(S, d.id)?.def ?? []).includes(d.id));
+  const free = boss('S', 0) ? [] : divsOf(S, side).filter((d) => d.alive && !seatOfDiv(S, d).human && !boss('C', d.corps) && seatLevel(S, seatOfDiv(S, d)) === 3 && !locked(S, d) && !(S.goal?.t === 'link' && S.goal.divs!.includes(d.id)) && !(battleOf(S, d.id)?.def ?? []).includes(d.id));
   if (!free.length) return;
   const all = ideas(S, M, side, free);
   if (!all.length) return;

@@ -32,6 +32,7 @@ export function runBots(S: State, M: WorldMap) {
   }
   for (const d of turnOrder(S).flatMap((side) => divsOf(S, side))) {
     const seat = seatOfDiv(S, d);
+    if (S.goal?.t === 'link' && S.goal.divs!.includes(d.id)) continue; // 갇힌 사단은 연료가 없어 그 자리에서 버틴다
     // 쉬움은 굼뜨게, 어려움은 매시간 판단한다.
     if (d.alive && !seat.human && !locked(S, d) && (S.hour + d.id) % [3, 2, 1, 1][seatLevel(S, seat)] === 0) { division(S, M, d, seat); guns(S, M, d, seat); }
   }
@@ -70,6 +71,12 @@ function supreme(S: State, M: WorldMap, me: Seat) {
     if (i.c === guard) { apply(S, M, me.id, { t: 'objective', corps: i.c, target: cap.id, stance: 'defend' }); continue; }
     const aim = M.provs.filter((p) => p.vp && !ours(S, p.id, side))
       .map((p) => ({ p, s: Math.hypot(p.x - i.cx, p.y - i.cy) - (p.capital ? 0 : 60) - (hostile(S, p.home, side) ? 0 : 120) })).sort((a, b) => a.s - b.s)[0]?.p;
+    // 캠페인 임무: 우리 총사령부는 목표를 따르고, 적은 지키는 곳을 노린다.
+    const g = S.goal, us = S.team[side] === S.team[0], left = g ? g.provs.filter((q) => g.t === 'take' ? !ours(S, q, side) : true) : [];
+    if (g?.t === 'take' && us && left.length) { apply(S, M, me.id, { t: 'objective', corps: i.c, target: left[i.c % left.length], stance: 'attack' }); continue; }
+    if (g?.t === 'hold' && !us && i.c === best && !ours(S, g.provs[0], side)) { apply(S, M, me.id, { t: 'objective', corps: i.c, target: g.provs[0], stance: 'attack' }); continue; }
+    if (g?.t === 'hold' && us && i.c !== best) { apply(S, M, me.id, { t: 'objective', corps: i.c, target: g.provs[0], stance: 'defend' }); continue; }
+    if (g?.t === 'link' && us) { const ring = M.provs[g.provs[0]].adj.filter((q) => !ours(S, q, side)).sort((a, b) => Math.hypot(M.provs[a].x - i.cx, M.provs[a].y - i.cy) - Math.hypot(M.provs[b].x - i.cx, M.provs[b].y - i.cy))[0]; if (ring !== undefined) { apply(S, M, me.id, { t: 'objective', corps: i.c, target: ring, stance: 'attack' }); continue; } }
     if (!aim) continue;
     const go = i.org > 62 - me.aggr * 20 && (ratio > 0.85 || i.c === best);
     const own = M.provs.filter((p) => p.vp && S.owner[p.id] === side).sort((a, b) => Math.hypot(a.x - i.cx, a.y - i.cy) - Math.hypot(b.x - i.cx, b.y - i.cy))[0];

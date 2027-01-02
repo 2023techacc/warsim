@@ -10,6 +10,8 @@ import { Session, newCfg, type Cfg, type Pick, type Role, type Ui } from './sess
 import { cleanLevel, divCount } from '../sim/rules';
 import { editQuick, editRules, onlyView, settle, tidyQuick, tidyRules } from './rulesEdit';
 import { editWorld } from './worldEdit';
+import { record, scoreBattle, scoreWar, type Mission } from '../sim/campaign';
+import { campView, current, dropCampWar, editCamp, loadCampWar, resultCard, saveCamp, saveCampWar } from './campaign';
 import { setupScreen, type Tab } from './setup';
 import { app, cx, storage, type Screen } from './shell';
 import { copyLink, warScreen, type WarScreen } from './war';
@@ -19,13 +21,14 @@ interface Hot { ready?(f: (d: unknown) => void): void; snapshot?(f: () => unknow
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
 // ───────── 저장 ─────────
-const load = (): State | null => { try { const s = upgrade(JSON.parse(storage.get(KEY) ?? 'null')); return s && s.winner === null && s.players.length ? s : null; } catch { return null; } };
-const save = () => { const s = cx.ses; if (s?.role === 'solo' && !s.lesson && s.S && s.S.players.length && s.S.winner === null) storage.set(KEY, JSON.stringify(s.S)); };
+const load = (): State | null => { try { const s = upgrade(JSON.parse(storage.get(KEY) ?? 'null')); return s && !s.camp && s.winner === null && s.players.length ? s : null; } catch { return null; } };
+const save = () => { const s = cx.ses; if (s?.role === 'solo' && !s.lesson && s.S && s.S.players.length && s.S.winner === null) { if (s.S.camp) saveCampWar(s.S); else storage.set(KEY, JSON.stringify(s.S)); } };
 /** 끊겼다 돌아온 사람을 알아보는 번호. 탭마다 다르다. */
 const myId = () => { try { let v = sessionStorage.getItem(ME); if (!v) { v = Math.random().toString(36).slice(2, 12); sessionStorage.setItem(ME, v); } return v; } catch { return Math.random().toString(36).slice(2, 12); } };
 
 // ───────── 화면 전환 ─────────
 const form = { cfg: newCfg(), /** 커스텀 탭은 따로 기억한다. */ own: { ...newCfg(), custom: true }, pick: { side: 0, role: 'soldier', idx: 0 } as Pick, name: storage.get(NAME) ?? '', tab: 'war' as Tab, error: '', busy: '', code: '', invited: false, saved: null as State | null };
+const camp = campView();
 let screen: Screen | null = null, war: (WarScreen & { key?(c: string): void }) | null = null, dirty = false, savedH = -1, introduced = false;
 const parse = (s: string | null): unknown => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 for (const [k, key] of [['level', LEVEL], ['ally', ALLY]] as const) form.cfg[k] = form.own[k] = cleanLevel(parse(storage.get(key)));
@@ -40,7 +43,7 @@ const name = () => form.name.trim() || '무명';
 function leave(error = '') {
   cx.game?.destroy(); cx.game = null;
   cx.ses?.destroy(); cx.ses = null; war = null;
-  form.error = error; form.busy = ''; for (const c of [form.cfg, form.own]) if (c.mode !== 'custom') c.seed = (Math.random() * 1e9) | 0; form.saved = load();
+  form.error = error; form.busy = ''; for (const c of [form.cfg, form.own]) if (c.mode !== 'custom') c.seed = (Math.random() * 1e9) | 0; form.saved = load(); camp.saved = loadCampWar();
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   setup();
 }
@@ -50,7 +53,7 @@ function setup() {
     cfg: () => (cx.ses?.multi ? cx.ses.cfg : mine()),
     pick: () => (cx.ses?.multi ? cx.ses.people.find((p) => p.id === cx.ses!.me)?.pick ?? form.pick : form.pick),
     name: () => form.name, tab: () => form.tab, saved: () => form.saved, error: () => form.error, busy: () => form.busy, code: () => form.code, invited: () => form.invited, trained, newbie: () => !form.saved && !trained('drill') && !trained('lesson') && !storage.get('warsim.played'),
-    lobby: () => !!cx.ses?.multi, set, go,
+    lobby: () => !!cx.ses?.multi, camp: () => camp, set, go,
   });
 }
 function set(k: string, v: string): string | void {
@@ -72,6 +75,7 @@ function set(k: string, v: string): string | void {
     case 'name': form.name = v; storage.set(NAME, v.trim()); return;
     case 'room': form.code = cleanCode(v); return;
     case 'tab': form.tab = v as Tab; form.error = ''; if (v !== 'net' && v !== 'drill') fit(); break;
+    case 'camp': editCamp(camp, v); break;
     case 'custom': put({ custom: v === '1' }); recall(); break;
     case 'kind': put({ kind: v as 'war' }); break;
     case 'mode': {
@@ -124,6 +128,22 @@ function train(kind: 'drill' | 'lesson') {
   introduced = true;
   if (kind === 'drill') ses.startDrill(); else ses.startLesson();
 }
+/** 캠페인 임무를 시작한다. 보통 전쟁의 저장은 건드리지 않는다. */
+function play(m: Mission) {
+  cx.ses?.destroy(); war = null;
+  const ses = cx.ses = new Session('solo', myId(), name(), ui);
+  ses.people = [{ id: ses.me, name: name(), pick: { side: 0, role: 'soldier', idx: 0 }, host: true }];
+  introduced = false; form.tab = 'camp'; camp.sel = m.id; camp.part = -1;
+  storage.set('warsim.played', '1');
+  if (m.t === 'war') dropCampWar();
+  ses.startMission(m, camp.c);
+}
+/** 끝난 임무를 채점하고 결과 화면을 만든다. 이겼으면 다음에는 그다음 임무를 고른 채로 연다. */
+function settleMission(m: Mission, stars: [boolean, boolean, boolean], key: string, why: string): string {
+  const s = record(camp.c, m.id, stars);
+  saveCamp(camp.c); camp.part = -1; camp.sel = s.won ? '' : m.id;
+  return resultCard(s, camp.c, key, why, key === 'done' ? '{stats}' : '');
+}
 async function connect(kind: 'host' | 'join', code = '') {
   if (form.busy) return;
   if (kind === 'join' && code.length !== 6) { form.error = '방 코드는 여섯 자리입니다.'; screen?.refresh(); return; }
@@ -149,8 +169,14 @@ function go(what: string, arg?: string) {
     if (s) { cx.ses = new Session('solo', myId(), s.players[0].name, ui); introduced = true; cx.ses.resume(s); }
     return;
   }
+  if (what === 'camp') {
+    const s = loadCampWar();
+    if (s) { cx.ses = new Session('solo', myId(), s.players[0].name, ui); introduced = true; cx.ses.resume(s); }
+    return;
+  }
   if (what === 'drill' || what === 'lesson') return train(what);
-  if (!ses) { if (form.tab === 'net' || form.tab === 'drill') return; solo(form.tab === 'custom' ? form.own.kind : form.tab); return; }
+  if (!ses && form.tab === 'camp') return play(current(camp));
+  if (!ses) { if (form.tab === 'net' || form.tab === 'drill') return; solo(form.tab === 'custom' ? form.own.kind : form.tab === 'quick' ? 'quick' : 'war'); return; }
   if (!ses.boss) return;
   introduced = false;
   if (ses.cfg.kind === 'war') ses.startWar(); else ses.startQuick();
@@ -158,6 +184,8 @@ function go(what: string, arg?: string) {
 function exitWar(to?: string) {
   const ses = cx.ses!;
   if (ses.lesson) { if (ses.lesson.finished) storage.set(TRAINED + 'lesson', '1'); if (to) { form.tab = to as Tab; if (!storage.get(LEVEL)) form.cfg.level = form.own.level = 0; } return leave(); }
+  const m = ses.mission;
+  if (m) { if (to === 'retry') return play(m); save(); form.tab = 'camp'; return leave(); }
   if (ses.role === 'host') { ses.backToLobby(); return; }
   if (ses.role === 'solo') storage.drop(KEY);
   leave();
@@ -174,10 +202,11 @@ const ui: Ui = {
       cx.game = null;
       if (to === 'lesson') { train('lesson'); return; }
       const s = cx.ses;
+      if (to === 'retry' && s?.quest) { play(s.quest); return; }
       if (s?.S) { if (!war) ui.war(); else war.refresh(); } else if (s?.multi) setup(); else leave();
     });
   },
-  battleOver(r, rep) { cx.game?.over(r); if (cx.ses?.drill && !r.quit) storage.set(TRAINED + 'drill', '1'); save(); if (rep) pending = rep; },
+  battleOver(r, rep) { const q = cx.ses?.quest; cx.game?.over(r, q?.t === 'battle' ? settleMission(q, scoreBattle(q, r, cx.game.battle.t), 'done', '{why}') : ''); if (cx.ses?.drill && !r.quit) storage.set(TRAINED + 'drill', '1'); save(); if (rep) pending = rep; },
   lost(why) { leave(why); },
 };
 let pending: Parameters<WarScreen['report']>[0] = null;
@@ -196,6 +225,8 @@ function loop() {
   requestAnimationFrame(loop);
   const dt = pump(cx.ses?.multi ? 0.3 : 0.1);
   if (cx.game) { cx.game.frame(dt); dirty = true; return; }
+  const at = cx.ses;
+  if (at?.S?.camp && at.S.winner !== null && !at.result) { const m = at.mission; if (m?.t === 'war') { at.result = settleMission(m, scoreWar(m, at.S), 'title', at.S.endReason); dropCampWar(); dirty = true; } }
   if (pending && war) { war.report(pending); pending = null; }
   if (dirty) { dirty = false; screen?.refresh(); }
   screen?.draw(dt);

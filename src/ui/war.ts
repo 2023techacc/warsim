@@ -10,6 +10,7 @@ import { KINDS } from '../tac/types';
 import { MapView, fightNote } from './mapView';
 import { roleName } from './setup';
 import type { Act, Role, Session } from './session';
+import { briefing, goalBox } from './campaign';
 import { app, cx, fresh, press, put, typing, type Screen } from './shell';
 
 const bar = (label: string, v: number, c: string, note = '') => `<div class="bar"><span>${label}</span><i><b class="${c}" style="width:${Math.max(0, Math.min(100, v)).toFixed(0)}%"></b></i><em>${note || Math.round(v)}</em></div>`;
@@ -88,7 +89,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       return `<h2>자리 고르기</h2><p class="sub">${ses.meP ? '맡은 나라가 항복했습니다. 다른 나라로 전쟁을 이어 갈 수 있습니다.' : '전쟁이 진행 중입니다. 봇이 맡은 자리를 넘겨받으십시오.'}</p><div class="stack">${seatList(S, live)}<button class="go" data-k="sit">이 자리 맡기</button></div>`;
     }
     const lv = playerLevel(S, p), sd = S.sides[p.side], mine = divsOf(S, p.side);
-    const career = (goal: number) => goal === Infinity ? '' : bar('공훈', (p.merit / goal) * 100, 'merit', `${p.merit}/${goal}`);
+    const career = (goal: number) => goal === Infinity || S.camp ? '' : bar('공훈', (p.merit / goal) * 100, 'merit', `${p.merit}/${goal}`);
     if (lv === 'soldier') {
       const d = S.divs[p.div], next = RANK_AT[p.rank + 1], b = joinable(S, p);
       return `<h2>${RANKS[p.rank]} ${esc(p.name)}</h2><p class="sub">${short(S, p.side)} ${divLabel(d)} 소속. 사살 ${p.kills}, 전투 ${p.battles}회 중 ${p.wins}승</p>
@@ -100,12 +101,12 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
         <h3 class="sec">우리 사단</h3>${divCard(S, d)}
         <label class="move">전출 <select data-sel="transfer">${mine.map((x) => `<option value="${x.id}"${x.id === d.id ? ' selected' : ''}>${divLabel(x)}${x.alive ? ` (${fightNote(S, x)})` : ' (재편성)'}</option>`).join('')}</select></label>`;
     }
-    const seat = S.seats[p.seat], trust = bar('신임', p.trust, p.trust < 30 ? 'low' : 'org');
+    const seat = S.seats[p.seat], trust = S.camp ? '' : bar('신임', p.trust, p.trust < 30 ? 'low' : 'org');
     if (lv === 'D') {
       const d = S.divs[p.div], cs = S.seats[seatId(S, p.side, 'C', d.corps)];
       return `<h2>${divLabel(d)}장 ${esc(p.name)}</h2><p class="sub">${short(S, p.side)}. 상관은 ${d.corps + 1}군단장 ${esc(cs.name)}</p>${promo(p)}${battleBox(S, p)}
         ${d.order ? `<div class="order"><h3>상부 명령</h3><p>${M.provs[d.order.target].name} ${d.order.kind === 'attack' ? '방면으로 공격하라.' : '지역을 지켜라.'}</p><div class="row"><button data-k="obey">명령대로 이동</button><button data-k="seeorder">위치 보기</button></div></div>` : '<p class="note">아직 내려온 명령이 없습니다.</p>'}
-        ${trust}${career(PROMOTE_AT.D)}<p class="note">명령을 계속 어기면 신임이 떨어지고, 0이 되면 병사로 강등됩니다.</p>${divCard(S, d)}
+        ${trust}${career(PROMOTE_AT.D)}${S.camp ? '' : '<p class="note">명령을 계속 어기면 신임이 떨어지고, 0이 되면 병사로 강등됩니다.</p>'}${divCard(S, d)}
         <p class="note">지도에서 지역을 누르면 이동이나 공격을 지시합니다.</p>${opsBox(S, p)}`;
     }
     if (lv === 'C') {
@@ -175,6 +176,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     if (report) return `<h2>${report.title}</h2><ul>${report.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul><button class="go" data-k="ok">확인</button>`;
     if (lesson?.finished) return `<h2>지휘 훈련 완료</h2><p>이제 전쟁을 시작해 보십시오. 처음에는 난이도 쉬움에서 사단장이나 병사로 시작하는 편이 좋습니다.</p><div class="row"><button class="go" data-k="title" data-to="war">전쟁 하러 가기</button><button data-k="title">첫 화면으로</button></div>`;
     if (lesson && menu) return `<h2>메뉴</h2><p>지휘 훈련 중입니다. 저장해 둔 전쟁은 그대로 있습니다.</p><div class="row"><button class="go" data-k="closemenu">계속하기</button><button data-k="title">훈련 그만두기</button></div>`;
+    if (S.camp && S.winner !== null) return ses.result;
     if (S.winner !== null) {
       const won = p && S.winner === S.team[p.side];
       return `<h2>${S.winner < 0 ? '휴전' : !p ? '전쟁 종료' : won ? '전쟁 승리' : '전쟁 패배'}</h2><p>${S.endReason}</p>${p ? `<p>${clock(S.hour).day}일 동안 싸웠습니다. 사살 ${p.kills}, 직접 싸운 전투 ${p.battles}회 중 ${p.wins}승.</p>
@@ -191,11 +193,14 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
         C: '카드나 지도에서 사단을 고르고, 보낼 지역을 누르십시오. 사단장마다 성격이 달라 명령을 미루거나 거부할 수 있습니다.',
         S: '지도에서 지역을 눌러 군단에 목표를 주십시오. 실제 작전은 군단장이 짭니다. 생산과 폭격도 총사령관의 몫입니다. 포병사단은 가까운 적을 알아서 포격하고, 표적을 직접 정해 줄 수도 있습니다.',
       };
+      const quest = ses.mission;
+      if (quest) return `${briefing(quest)}<p>${t[lv]}</p><p>보급은 수도와 이어진 땅에만 닿습니다. 금색 점선이 목표입니다.</p><button class="go" data-k="start">${S.hour ? '확인' : '임무 시작'}</button>`;
       return `<h2>${m.name}, ${roleName(lv)}</h2><p>${desc}</p><p>${t[lv]}</p>
         <p>${hold ? `공격 쪽은 ${days}일 안에 수도를 빼앗아야 합니다.` : S.names.length === 2 ? `적 수도를 점령하거나 적의 도시 대부분을 빼앗으면 이깁니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.` : `수도를 잃은 나라는 항복하고 땅은 점령국이 가져갑니다. ${days}일이 지나면 도시 점수로 승패를 가립니다.`}</p>
         <p>보급은 수도${m.cityBase || M.split ? '나 도시' : ''}와 이어진 땅에만 닿습니다. 길이 끊긴 사단은 빠르게 약해지고, 물러날 곳이 없으면 항복합니다.</p>
         ${multi ? '<p>누군가 전투에 들어가면 전쟁의 시간은 멈추고, 같은 편이나 상대편도 그 전장에 들어올 수 있습니다.</p>' : ''}<button class="go" data-k="start">${multi ? '확인' : '시작하기'}</button>`;
     }
+    if (menu && S.camp) return `<h2>${ses.mission?.name ?? '메뉴'}</h2><p>진행 상황은 이 브라우저에 자동 저장됩니다. 나중에 캠페인 탭에서 이어 할 수 있습니다.</p><div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">임무 설명</button><button data-k="title" data-to="retry">처음부터</button><button data-k="title">임무 목록으로</button></div>`;
     if (menu) return `<h2>메뉴</h2>${multi ? `<p>방 코드 <b>${ses.code}</b>. 중간에 들어온 친구도 봇의 자리를 맡을 수 있습니다.</p><ul class="people">${ses.people.map((q) => `<li><b>${esc(q.name)}</b><span>${seatName(S, q.id)}</span></li>`).join('')}</ul>` : '<p>진행 상황은 이 브라우저에 자동 저장됩니다.</p>'}
         ${p ? `<h3>자리 바꾸기</h3><p>비운 자리는 봇이 이어받습니다. 공훈은 처음부터 쌓습니다.</p><div class="joinrow">${seatList(S, [p.side])}<button data-k="sit">바꾸기</button></div>` : ''}
         ${ses.boss ? (['level', 'ally'] as const).map((k) => `<h3>${k === 'level' ? '상대 봇' : '우리 편 봇'} 난이도</h3><div class="chips fit">${LEVELS.map((l) => `<button data-${k}="${l.id}" ${press((S[k] ?? 1) === l.id)}>${l.name}</button>`).join('')}</div>`).join('') + (S.rules ? '<p class="note">커스텀에서 따로 정한 나라, 지휘관, 소대는 그대로입니다.</p>' : '') : ''}
@@ -230,7 +235,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
       view.mark = lesson.mark;
       put('.coach', q ? `<b>${lesson.i + 1}/${lesson.total} ${q.title}</b><span>${q.text()}</span>${q.done ? '' : '<button data-k="next">다음</button>'}` : '');
     }
-    view.mine = p?.div ?? -1; view.live = ses.live?.prov ?? -1;
+    view.goals = S.goal?.provs ?? []; view.mine = p?.div ?? -1; view.live = ses.live?.prov ?? -1;
     if (ses.speed) lastSpeed = ses.speed;
     put('.date', `<b>${k.day}일차</b> ${String(k.hour).padStart(2, '0')}시`);
     put('.speed', ses.boss ? ['정지', '보통', '빠름', '최고'].map((n, i) => `<button data-speed="${i}" ${press(ses.speed === i && !ses.hunt)}>${n}</button>`).join('') : `<span class="note">${ses.live ? '전투 중이라 시간이 멈췄습니다' : ses.speed ? `방장이 정한 속도: ${['', '보통', '빠름', '최고'][ses.speed]}` : '방장이 시간을 멈췄습니다'}</span>`);
@@ -240,7 +245,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     const scout = p && !ses.live ? intel(S, p.side) : null;
     const raid = p && !ses.live && S.winner === null ? incoming(S, p) : null;
     put('.live', raid ? `<b>${raid.op === 'raid' ? '적 야간 습격' : '적 매복'}, ${Math.max(1, raid.at - S.hour)}시간 남음</b><br>${raid.op === 'raid' ? `습격대가 ${josa(divLabel(S.divs[raid.to]), '을')} 노립니다. 막으면 적 조직력이 깎이고, 뚫리면 우리 참호가 무너지고 조직력이 깎입니다.` : `${divLabel(S.divs[raid.to])}의 보급대를 노립니다. 직접 호위해 이기면 조직력과 병력이 회복되고, 뚫리면 보급이 끊깁니다.`} 나서지 않으면 부대가 알아서 맞섭니다.<br><button data-k="defend">${raid.op === 'raid' ? '진지 지키러 가기' : '보급대 호위하기'}</button>` : scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(', '))} 참전. ` : ''}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? '<br><button data-k="join">함께 싸우기</button>' : ''}` : '');
-    if (!typing()) put('.panel', tab === 'cmd' ? panel(S) : logs(S));
+    if (!typing()) put('.panel', goalBox(S, M) + (tab === 'cmd' ? panel(S) : logs(S)));
     app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
     put('.act', actBar(S));
     const box = app.querySelector<HTMLElement>('.modal')!;

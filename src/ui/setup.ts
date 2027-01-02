@@ -2,8 +2,10 @@ import { clock, divLabel, divsOf, newState, step } from '../sim/engine';
 import { makeMap } from '../sim/map';
 import { CUSTOM, LEVELS, MODES, ODD, SHAPES, modeWith } from '../sim/modes';
 import { TERRAIN_NAME, esc } from '../sim/text';
-import type { Rules, ShapeId, State } from '../sim/types';
+import type { Rules, ShapeId, State, WorldMap } from '../sim/types';
 import { KINDS } from '../tac/types';
+import { buildWar, type Mission, type Camp } from '../sim/campaign';
+import { campFoot, campForm, current, type CampView } from './campaign';
 import { Atlas, worldNote } from './atlas';
 import { MapView } from './mapView';
 import { quickRulesForm, rulesForm, rulesNote, type Who } from './rules';
@@ -18,7 +20,7 @@ export const ROLES: { r: Role; n: string; d: string }[] = [
   { r: 'soldier', n: '병사', d: '총을 들고 전투에 들어갑니다. 공을 세우면 사단장까지 오릅니다.' },
 ];
 export const roleName = (r: Role) => ROLES.find((x) => x.r === r)!.n;
-export type Tab = 'war' | 'quick' | 'custom' | 'net' | 'drill';
+export type Tab = 'camp' | 'war' | 'quick' | 'custom' | 'net' | 'drill';
 const pickLv = (k: 'level' | 'ally', cur: number) => chips(k, LEVELS.map((l) => [String(l.id), l.name]), String(cur));
 const level = (c: Cfg) => `${fs('상대 봇 난이도', `${pickLv('level', c.level)}<p class="note">${LEVELS[c.level].desc}</p>`)}${fs('우리 편 봇 난이도', `${pickLv('ally', c.ally)}${c.ally === c.level ? '' : `<p class="note">${LEVELS[c.ally].desc}</p>`}`)}`;
 const levels = (c: Cfg) => `상대 봇 ${LEVELS[c.level].name}, 우리 편 봇 ${LEVELS[c.ally].name}`;
@@ -30,22 +32,36 @@ export const PAGES = 'https://2023techacc.github.io/warsim/';
 /** 배경 지도. 고른 모드와 지도를 미리 보여 주고, 그 위에서 봇끼리 싸운다. */
 class Preview {
   S!: State; key = ''; private a = 0; private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private make: () => State = () => this.S;
+  /** 캠페인 임무의 지도. 전투 임무면 그 일대의 전선을 보여 준다. */
+  camp(m: Mission, c: Camp) {
+    const key = `${m.id} ${JSON.stringify([c.done, c.up, c.lv === 0])}`;
+    if (key === this.key) return;
+    this.key = key;
+    if (m.t === 'war') { this.make = () => buildWar(m, { ...c, lv: c.lv && 1 }).S; this.show(makeMap(m.seed, m.shape), this.make()); }
+    else { const M = makeMap(m.seed, m.shape); let n = m.seed; this.make = () => newState(M, n++, 'classic', 1); this.show(M, this.make()); }
+  }
+  private show(M: WorldMap, S: State) {
+    const old = cx.view;
+    this.S = S;
+    // 나라만 바뀌었으면 지형 그림은 다시 그리지 않는다.
+    if (old && old.M.seed === M.seed && old.M.shape === M.shape) old.M = M;
+    else { old?.destroy(); cx.view = new MapView(app.querySelector<HTMLCanvasElement>('canvas.bg')!, M, false); }
+    cx.view!.goals = S.goal?.provs ?? [];
+  }
   sync(c: Cfg) {
     const key = `${c.mode} ${c.shape} ${c.seed} ${JSON.stringify([calm(c.rules), c.world])}`;
     if (key === this.key) return;
     this.key = key;
-    const M = makeMap(c.seed, c.shape, c.world), old = cx.view;
-    this.S = newState(M, c.seed, c.mode, 1, calm(c.rules));
-    for (let i = 0; i < 24; i++) step(this.S, M);
-    // 나라만 바뀌었으면 지형 그림은 다시 그리지 않는다.
-    if (old && old.M.seed === M.seed && old.M.shape === M.shape) { old.M = M; return; }
-    old?.destroy();
-    cx.view = new MapView(app.querySelector<HTMLCanvasElement>('canvas.bg')!, M, false);
+    const M = makeMap(c.seed, c.shape, c.world), S = newState(M, c.seed, c.mode, 1, calm(c.rules));
+    this.make = () => newState(M, (this.S.seed + 1) | 0, this.S.mode, 1, this.S.rules);
+    for (let i = 0; i < 24; i++) step(S, M);
+    this.show(M, S);
   }
   draw(dt: number) {
     const v = cx.view!;
     this.a += this.still ? 0 : dt;
-    if (this.a > 0.5) { this.a = 0; step(this.S, v.M); if (this.S.winner !== null) this.S = newState(v.M, (this.S.seed + 1) | 0, this.S.mode, 1, this.S.rules); }
+    if (this.a > 0.5) { this.a = 0; step(this.S, v.M); if (this.S.winner !== null) this.S = this.make(); }
     v.draw(this.S, -1, dt);
   }
 }
@@ -87,7 +103,7 @@ function quickForm(c: Cfg, k: Pick, locked: boolean): string {
 }
 
 export interface SetupHost {
-  cfg(): Cfg; pick(): Pick; name(): string; tab(): Tab; saved(): State | null; lobby(): boolean; error(): string; busy(): string; code(): string; /** 마친 훈련 */ trained(k: 'drill' | 'lesson'): boolean; /** 처음 온 사람인지 */ newbie(): boolean; /** 초대 링크로 들어왔는지 */ invited(): boolean;
+  cfg(): Cfg; pick(): Pick; name(): string; tab(): Tab; saved(): State | null; camp(): CampView; lobby(): boolean; error(): string; busy(): string; code(): string; /** 마친 훈련 */ trained(k: 'drill' | 'lesson'): boolean; /** 처음 온 사람인지 */ newbie(): boolean; /** 초대 링크로 들어왔는지 */ invited(): boolean;
   set(k: string, v: string): string | void; go(what: string, arg?: string): void;
 }
 export function setupScreen(h: SetupHost): Screen {
@@ -108,15 +124,16 @@ export function setupScreen(h: SetupHost): Screen {
   const refresh = () => {
     const c = h.cfg(), k = h.pick(), ses = cx.ses, tab = h.tab(), guest = ses?.role === 'guest', busy = h.busy();
     if (atlas) { atlas.refresh(); if (atlas) return; }
-    pv.sync(c);
+    const camp = !lobby && tab === 'camp';
+    if (camp) pv.camp(current(h.camp()), h.camp().c); else pv.sync(c);
     const quick = lobby || tab === 'custom' ? c.kind === 'quick' : tab === 'quick';
     const head = (lobby && !guest) || tab === 'custom' && !lobby ? `${tab === 'custom' && !lobby ? '<p class="desc">나라, 지휘관, 소대, 분대까지 원하는 대로 바꿔 봅니다.</p>' : ''}${fs('무엇을 할까요', chips('kind', [['war', '전쟁'], ['quick', '바로 전투']], c.kind))}${lobby ? fs('규칙', `${chips('custom', [['0', '기본'], ['1', '커스텀']], c.custom ? '1' : '0')}<p class="note">${c.custom ? '아래에서 세부 설정과 직접 구성을 쓸 수 있습니다.' : '커스텀을 고르면 나라, 지휘관, 분대까지 바꿀 수 있습니다.'}</p>`) : ''}${lobby && c.custom ? fs('세부 설정은 누가 짤까요', `${chips('share', [['0', '방장만'], ['1', '각자 자기 나라']], c.share ? '1' : '0')}<p class="note">${c.share ? '사람이 있는 나라는 그 나라 사람이 짭니다. 빈 나라와 공통 규칙은 방장이 정합니다.' : '손님은 바뀐 것의 요약만 봅니다.'}</p>`) : ''}` : '';
     const side = (lobby || tab === 'custom') && quick ? fs('편', `<div class="chips fit">${['벨로아', '카르덴'].map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n}</button>`).join('')}</div>`, 'nat') : '';
-    if (!typing() || !document.activeElement?.closest('.opt')) put('.opt', !lobby && tab === 'net' ? '' : !lobby && tab === 'drill' ? drills() : head + side + (quick ? quickForm(c, k, guest) : warForm(c, k, pv.S, guest)));
+    if (!typing() || !document.activeElement?.closest('.opt')) put('.opt', camp ? campForm(h.camp()) : !lobby && tab === 'net' ? '' : !lobby && tab === 'drill' ? drills() : head + side + (quick ? quickForm(c, k, guest) : warForm(c, k, pv.S, guest)));
     const err = app.querySelector<HTMLElement>('.err')!;
     err.textContent = h.error(); err.hidden = !h.error();
     if (!lobby) {
-      put('.tabs', ([['war', '전쟁'], ['quick', '바로 전투'], ['custom', '커스텀'], ['net', '친구와 하기'], ['drill', '훈련']] as const).map(([v, n]) => `<button type="button" data-set="tab" data-v="${v}" ${press(v === tab)}>${n}</button>`).join(''));
+      put('.tabs', ([['camp', '캠페인'], ['war', '전쟁'], ['quick', '바로 전투'], ['custom', '커스텀'], ['net', '친구와 하기'], ['drill', '훈련']] as const).map(([v, n]) => `<button type="button" data-set="tab" data-v="${v}" ${press(v === tab)}>${n}</button>`).join(''));
       const s = h.saved(), hostBtn = `<button type="button"${h.invited() ? '' : ' class="go"'} data-go="host"${busy ? ' disabled' : ''}>${busy === 'host' ? '방을 만드는 중' : h.invited() ? '내 방 만들기' : '방 만들기'}</button>`;
       if (!typing()) put('.net', tab !== 'net' ? '' : inArtifact
         ? `<p>친구와 하기는 브라우저끼리 직접 연결하는 방식이라 이 화면에서는 막혀 있습니다. 깃허브 페이지에서 여십시오.</p><p class="note">${PAGES}</p>`
@@ -124,7 +141,7 @@ export function setupScreen(h: SetupHost): Screen {
           ${h.invited() ? '' : hostBtn}
           <div class="joinrow"><input name="room" maxlength="6" placeholder="방 코드 6자리" aria-label="방 코드" autocomplete="off" value="${esc(h.code())}"><button type="button"${h.invited() ? ' class="go"' : ''} data-go="join"${busy ? ' disabled' : ''}>${busy === 'join' ? '연결하는 중' : '들어가기'}</button></div>${h.invited() ? hostBtn : ''}`);
       put('.tip', h.newbie() && tab !== 'drill' ? '<button type="button" data-set="tab" data-v="drill">처음이면 훈련부터 해 보십시오</button>' : '');
-      put('.foot', tab === 'net' || tab === 'drill' ? '' : `<button class="go" type="submit">${quick ? '전투 시작' : '전선으로'}</button>${tab === 'war' && s ? `<button type="button" data-go="load">이어하기 (${clock(s.hour).day}일차)</button>` : ''}`);
+      put('.foot', camp ? campFoot(h.camp()) : tab === 'net' || tab === 'drill' ? '' : `<button class="go" type="submit">${quick ? '전투 시작' : '전선으로'}</button>${tab === 'war' && s ? `<button type="button" data-go="load">이어하기 (${clock(s.hour).day}일차)</button>` : ''}`);
       return;
     }
     put('.code', `<span>방 코드</span><b>${ses!.code}</b><button type="button" data-go="copy">링크 복사</button>`);

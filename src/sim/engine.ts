@@ -485,6 +485,7 @@ export function retreat(S: State, M: WorldMap, d: Div, b: Pick<Battle, 'prov' | 
 }
 
 function destroy(S: State, M: WorldMap, d: Div, by: number[]) {
+  if (S.goal && d.side === 0) S.goal.fell++;
   d.alive = false; d.rebuildAt = S.hour + 96; d.order = null; d.gun = null;
   log(S, { kind: 'front', prov: d.loc, text: `${short(S, d.side)} ${josa(divLabel(d), '이')} ${M.provs[d.loc].name}에서 포위되어 항복했습니다.` });
   for (const id of by) credit(S, S.divs[id], 15);
@@ -569,7 +570,7 @@ export function addMerit(S: State, p: Player, n: number) {
       log(S, { kind: 'career', side: p.side, to: p.id, text: `${josa(RANKS[p.rank], '으로')} 진급했습니다.` });
     }
   }
-  if (!p.offer && p.merit >= PROMOTE_AT[lv]) p.offer = lv === 'soldier' ? 'D' : lv === 'D' ? 'C' : 'S';
+  if (!S.camp && !p.offer && p.merit >= PROMOTE_AT[lv]) p.offer = lv === 'soldier' ? 'D' : lv === 'D' ? 'C' : 'S';
 }
 function credit(S: State, d: Div, n: number) {
   for (const p of S.players) {
@@ -612,7 +613,7 @@ export function takeSeat(S: State, p: Player, level: 'soldier' | Level, idx: num
 
 /** 하루에 한 번 상관이 평가한다. 명령을 무시하면 신임을 잃고, 바닥나면 강등된다. */
 function judgePlayer(S: State, p: Player) {
-  if (S.hour - p.judgedAt < 24) return;
+  if (S.camp || S.hour - p.judgedAt < 24) return; // 캠페인에서는 자리가 임무로 정해져 있다
   const lv = playerLevel(S, p);
   if (lv === 'soldier' || lv === 'S') { p.judgedAt = S.hour; return; }
   p.judgedAt = S.hour;
@@ -657,6 +658,24 @@ function checkEnd(S: State, M: WorldMap) {
   const end = (w: number, why: string) => { S.winner = w; S.endReason = why; log(S, { kind: 'front', text: why }); };
   const two = S.names.length === 2;
   let why = '';
+  if (S.goal) {
+    const g = S.goal, us = S.team[0], foe = S.team[1], names = g.provs.map((q) => M.provs[q].name).join(', ');
+    if (g.t === 'take' && g.provs.every((q) => ours(S, q, 0))) return end(us, `${josa(names, '을')} 모두 점령했습니다.`.replace(g.provs.length < 2 ? ' 모두' : '', ''));
+    if (g.t === 'link') {
+      const ds = g.divs!.map((i) => S.divs[i]), left = ds.filter((d) => d.alive);
+      g.divs = left.map((d) => d.id);
+      if (!left.length) return end(foe, '갇힌 사단이 모두 무너졌습니다.');
+      const net = supplyNet(S, M, us);
+      if (left.every((d) => net.has(d.loc))) return end(us, '보급로가 이어졌습니다. 갇혔던 전우들이 돌아옵니다.');
+    }
+    if (g.t === 'hold') {
+      const gone = g.provs.find((q) => !ours(S, q, 0));
+      if (gone === undefined) g.lost = undefined; else if (g.lost === undefined) { g.lost = S.hour; log(S, { kind: 'front', prov: gone, text: `${josa(M.provs[gone].name, '을')} 빼앗겼습니다. 하루 안에 되찾아야 합니다.` }); }
+      else if (S.hour - g.lost >= 24) return end(foe, `${josa(M.provs[gone].name, '을')} 되찾지 못했습니다.`);
+      if (S.hour >= g.by && gone === undefined) return end(us, `${josa(names, '을')} 끝까지 지켜냈습니다.`);
+    }
+    if (S.hour >= g.by) return end(foe, '기한이 지났습니다.');
+  }
   for (const side of S.names.keys()) {
     if (S.out[side]) continue;
     const cap = capitalOf(M, side), by = S.owner[cap.id];

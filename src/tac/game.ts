@@ -4,6 +4,7 @@ import { SHELL_RANK, lobAt, type Battle } from './sim';
 import { CLASSES, GUNS, IDLE, KINDS, LOB, type Cls, type Input, type TacResult, type TacSetup, type TSide } from './types';
 import { TERRAIN_NAME, esc } from '../sim/text';
 import type { Session } from '../ui/session';
+import { briefing } from '../ui/campaign';
 
 const CLS_NOTE: Record<Cls, string> = { rifle: '정확한 소총, 수류탄 3발', mg: '연사, 수류탄 1발', at: '단기관총, 로켓 3발', mortar: '벽 너머로 쏘는 박격포, 권총' };
 const THROW: Record<Cls, string> = { rifle: '투척', mg: '투척', at: '로켓', mortar: '박격포' };
@@ -13,7 +14,7 @@ const WIN: Record<string, [string, string, string, string]> = { // 공격 승, �
   control: ['적을 밀어냈습니다.', '적을 밀어냈습니다.', '거점 싸움에서 밀렸습니다.', '거점 싸움에서 밀렸습니다.'],
   ambush: ['보급대를 무너뜨렸습니다.', '보급대를 무사히 통과시켰습니다.', '보급대를 놓쳤습니다.', '보급 차량을 너무 많이 잃었습니다.'],
 };
-export interface GameView { frame(dt: number): void; over(r: TacResult): void; say(m: string): void; destroy(): void; battle: Battle }
+export interface GameView { frame(dt: number): void; over(r: TacResult, /** 캠페인 결과 */ note?: string): void; say(m: string): void; destroy(): void; battle: Battle }
 
 /** 전투 화면. 시뮬레이션은 Session이 돌리고, 여기서는 입력을 모으고 그리기만 한다. */
 export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSetup, close: (to?: string) => void): GameView {
@@ -73,8 +74,9 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
   const intro = () => {
     if (drill) { show('intro', `<h2>전투 훈련</h2><p>금색 원과 위쪽 안내를 따라 ${drill.total}단계를 익힙니다. 5분이면 끝납니다.</p>${keysHelp}<button class="go" data-k="go">훈련 시작</button>`); return; }
     const me = s.sides[my], foe = s.sides[1 - my], n = (i: TSide) => b.left(i);
-    show('intro', `<h2>${esc(s.op === 'quick' ? K.name : `${s.place} ${K.name}`)}</h2>
-      <p>${att ? K.atk : K.def}</p>
+    const quest = ses.S ? undefined : ses.mission;
+    show('intro', `${quest ? briefing(quest) : `<h2>${esc(s.op === 'quick' ? K.name : `${s.place} ${K.name}`)}</h2>
+      <p>${att ? K.atk : K.def}</p>`}
       <dl><div><dt>지형</dt><dd>${TERRAIN_NAME[s.terrain]}${s.trench > 0.2 && s.kind !== 'control' ? ', 참호' : ''}${s.night ? ', 밤' : ''}</dd></div>
       <div><dt>아군</dt><dd>${esc(me.label)}. 병력 ${n(my)}${me.tanks ? `, 전차 ${me.tanks}대` : ''}${me.ammo < 1 ? ', 탄약 부족' : ''}</dd></div>
       <div><dt>적군</dt><dd>${esc(foe.label)}. 병력 ${n((1 - my) as TSide)}${foe.tanks ? `, 전차 ${foe.tanks}대` : ''}</dd></div></dl>
@@ -174,7 +176,7 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
     removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('blur', blur);
     removeEventListener('pointerup', release); removeEventListener('pointercancel', release); removeEventListener('pointermove', move);
   };
-  const over = (r: TacResult) => {
+  const over = (r: TacResult, note = '') => {
     if (open === 'over') return;
     const h = hum(), won = !r.quit && r.winner === my, t = WIN[s.kind] ?? WIN.base;
     const left = h.quit || (r.quit && !r.humans.some((x) => x.pid === ses.me && !x.quit));
@@ -184,11 +186,13 @@ export function openBattle(root: HTMLElement, ses: Session, b: Battle, s: TacSet
         : '<h2>훈련 중단</h2><p>훈련 탭에서 언제든 다시 시작할 수 있습니다.</p><button class="go" data-k="done">첫 화면으로</button>');
       return;
     }
-    show('over', `<h2>${won ? '승리' : left ? '전장 이탈' : '패배'}</h2>
-      <p>${left && !won ? '부대를 두고 전장을 떠났습니다.' : t[(won ? 0 : 2) + (att ? 0 : 1)]}</p>
-      <dl><div><dt>사살</dt><dd>${h.kills}</dd></div><div><dt>전사</dt><dd>${h.deaths}</dd></div><div><dt>아군 손실</dt><dd>${r.losses[my]}</dd></div><div><dt>적 손실</dt><dd>${r.losses[1 - my]}</dd></div></dl>
+    const why = left && !won ? '부대를 두고 전장을 떠났습니다.' : t[(won ? 0 : 2) + (att ? 0 : 1)];
+    const stats = `<dl><div><dt>사살</dt><dd>${h.kills}</dd></div><div><dt>전사</dt><dd>${h.deaths}</dd></div><div><dt>아군 손실</dt><dd>${r.losses[my]}</dd></div><div><dt>적 손실</dt><dd>${r.losses[1 - my]}</dd></div></dl>`;
+    show('over', `${note ? '' : `<h2>${won ? '승리' : left ? '전장 이탈' : '패배'}</h2>
+      <p>${why}</p>`}
+      ${note ? '' : stats}
       ${b.humans.length > 1 ? `<table><thead><tr><th>이름</th><th>사살</th><th>전사</th></tr></thead><tbody>${b.humans.slice().sort((x, y) => y.kills - x.kills).map((x) => `<tr class="n${s.sides[x.side].nation}"><td>${esc(x.name)}</td><td>${x.kills}</td><td>${x.deaths}</td></tr>`).join('')}</tbody></table>` : ''}
-      <button class="go" data-k="done">${s.op === 'quick' ? '돌아가기' : '전선으로 돌아가기'}</button>`);
+      ${note ? note.replace('{why}', why).replace('{stats}', stats) : `<button class="go" data-k="done">${s.op === 'quick' ? '돌아가기' : '전선으로 돌아가기'}</button>`}`);
   };
   const stick = (st: typeof stickL) => { const dx = st.x - st.x0, dy = st.y - st.y0, d = Math.hypot(dx, dy); return st.id < 0 || d < 8 ? [0, 0, 0] : [dx / Math.max(d, 52), dy / Math.max(d, 52), d]; };
 

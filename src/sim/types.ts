@@ -99,7 +99,10 @@ export interface Rules {
   /** 모두 %. 지도 포격의 세기, 직접 싸우는 전투의 예비대와 제한 시간 */ shell: number; men: number; time: number;
 }
 /** 통째로 JSON이라 그대로 저장하고 전송한다. */
+/** 캠페인 지도 임무의 목표. take는 모두 점령, hold는 기한까지 지키기, link는 갇힌 사단까지 보급 잇기 */
+export interface Goal { t: 'take' | 'hold' | 'link'; provs: number[]; /** 구할 사단 */ divs?: number[]; /** 기한(시각) */ by: number; /** 지킬 곳을 빼앗긴 시각 */ lost?: number; /** 무너진 우리 사단 수 */ fell: number }
 export interface State {
+  goal?: Goal; /** 캠페인 임무 이름 */ camp?: string;
   v: 2; /** 상대 봇의 난이도 */ level: BotLevel; /** 사람이 있는 편 봇의 난이도. 없으면 보통 */ ally?: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
   /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules; /** 직접 짠 나라 구성 */ world?: World;
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;

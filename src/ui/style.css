@@ -51,7 +51,7 @@ legend { margin-bottom: 6px; }
 .desc { font-size: 15px; line-height: 1.45; min-height: 2.9em; }
 .tip:empty { display: none; } .tip button { width: 100%; background: var(--gold); color: var(--dark); font-weight: 700; } .tip button:hover:not(:disabled) { background: #ffe07a; }
 .start .ops button { width: 100%; margin-top: 8px; } .ops b small { color: var(--gold); }
-.tabs { display: grid; grid-template-columns: auto auto auto auto auto; gap: 2px; background: var(--dark); border-radius: 6px; padding: 4px; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: var(--dark); border-radius: 6px; padding: 4px; }
 .tabs button { background: none; box-shadow: none; padding: 8px 2px; white-space: nowrap; } .tabs button[aria-pressed=true] { background: var(--ink); font-weight: 700; }
 .err { background: #6b3527; padding: 10px 14px; border-radius: 4px; }
 .code { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .code b { font: 400 44px/1 var(--head); letter-spacing: .08em; color: var(--gold); user-select: all; }
@@ -66,6 +66,15 @@ legend { margin-bottom: 6px; }
 .start .row { margin: 0; }
 .start .foot { position: sticky; bottom: 0; margin: 0 -28px calc(-1 * clamp(20px, 4vh, 44px)); padding: 14px 28px; background: var(--od); box-shadow: 0 -3px 0 #0003; } .foot .note { flex: 1; align-self: center; } .foot:empty { display: none; }
 .start .go { flex: 1; font-size: 19px; }
+
+/* 캠페인 */
+.start .foot button { white-space: nowrap; flex: 1 0 auto; }
+.parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; } .parts button { padding: 7px 2px; font: 400 18px/1.1 var(--head); } .parts small { display: block; font: 400 13px/1.3 var(--body); color: inherit; }
+.missions { display: grid; gap: 4px; } .missions button { display: grid; grid-template-columns: 26px 1fr auto; gap: 6px; align-items: center; text-align: left; padding: 8px 12px; } .missions b { font: 400 20px/1 var(--head); }
+.st { color: var(--gold); letter-spacing: 1px; white-space: nowrap; } .st i { font-style: normal; color: inherit; opacity: .28; } [aria-pressed=true] .st { color: #8a6200; }
+.brief > b { font: 400 26px/1.1 var(--head); } .brief > small { color: var(--dim); } .start .brief p { font-size: 15px; line-height: 1.5; color: inherit; } .start .brief .note { font-size: 14px; color: var(--dim); } .brief ul, .modal .aims, .aims { list-style: none; padding: 0; display: grid; gap: 3px; font-size: 15px; } .start .perk, .perk { color: var(--gold); }
+.ups { display: grid; gap: 6px; } .ups > div { display: grid; grid-template-columns: 82px 1fr 92px; gap: 8px; align-items: center; background: var(--od2); border-radius: 6px; padding: 8px 10px; } .ups span { font-size: 14px; line-height: 1.4; } .ups small { display: block; color: var(--gold); } .ups button { padding: 6px 4px; font-size: 14px; }
+div.order.goal { margin: 0 0 14px; } .goal h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; } .goal small { color: #5b5535; } .goal .row { margin-top: 8px; }
 
 /* 전선 */
 .war { height: 100%; display: grid; grid: auto minmax(0, 1fr) / minmax(0, 1fr) 356px; position: relative; }

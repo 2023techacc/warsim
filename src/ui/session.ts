@@ -1,5 +1,6 @@
 import { apply, battleOf, leaveSeat, log, newPlayer, newState, playerLevel, playerOf, step, takeSeat, type Result } from '../sim/engine';
 import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
+import { buildBattle, buildWar, missionOf, type Camp, type Mission } from '../sim/campaign';
 import { makeMap } from '../sim/map';
 import { incoming } from '../sim/raids';
 import { modeWith } from '../sim/modes';
@@ -53,12 +54,14 @@ export class Session {
   private acc = 0; private sent = 0; private logSent = 0; private asked = new Map<string, number>(); private snapT = 0; private warT = 0; private pingT = 0;
   private gone = new Map<string, { p: Player; role: Role; idx: number }>(); private mirror: Mirror | null = null; private watch = new Set<string>(); private opened = false; /** 손님이 대기실 화면을 이미 띄웠는지. 소식마다 새로 만들면 보던 자리를 잃는다. */ private met = false;
   /** 훈련 중이면 진행을 맡는 쪽 */ drill: Drill | null = null; lesson: WarLesson | null = null;
+  /** 캠페인 전투 임무 */ quest: Mission | null = null; /** 임무가 끝났을 때 보여 줄 결과 */ result = '';
   /** 여럿이 할 때 시작 전에 병과를 고를 시간 */ wait = 0;
   private inp: Input = { ...IDLE }; private inT = 0;
 
   constructor(public role: 'solo' | 'host' | 'guest', public me: string, public name: string, private ui: Ui) {}
   get multi() { return this.role !== 'solo'; }
   get meP(): Player | undefined { return this.S ? playerOf(this.S, this.me) : undefined; }
+  get mission(): Mission | undefined { return this.S ? missionOf(this.S.camp) : this.quest ?? undefined; }
   get boss() { return this.role !== 'guest'; }
 
   // ───────── 시작 ─────────
@@ -88,6 +91,14 @@ export class Session {
     this.begin(withQuick(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0, [lv(0), lv(1)]), c.qrules));
     for (const q of this.people) this.enter(q.id);
     this.castRoom();
+  }
+  startMission(m: Mission, c: Camp) {
+    const seed = (Math.random() * 1e9) | 0;
+    this.started = true; this.result = '';
+    if (m.t === 'battle') { this.quest = m; this.begin(buildBattle(m, c, seed)); this.enter(this.me); return; }
+    const { S, M } = buildWar(m, c, { id: this.me, name: this.name });
+    S.rng = seed; this.S = S; this.M = M; this.speed = 0;
+    this.ui.war();
   }
   startDrill() {
     this.started = true; this.drill = new Drill();
@@ -355,7 +366,7 @@ export class Session {
     const p = S ? playerOf(S, id) : undefined, q = this.people.find((x) => x.id === id);
     const side = S ? (p ? tacSideOf(t, S, p.side) : -1) : ((q?.pick.side ?? 0) as TSide);
     if (side < 0) return no('우리 편이 없는 전투라 참가할 수 없습니다.');
-    const hu = b.join(id, p?.name ?? q?.name ?? this.name, side as TSide, p ? battleRank(S!, p) : 5);
+    const hu = b.join(id, p?.name ?? q?.name ?? this.name, side as TSide, p ? battleRank(S!, p) : this.quest?.t === 'battle' ? this.quest.rank : 5);
     if (hu < 0) return no('전장에 자리가 없습니다.');
     this.live!.names = b.humans.filter((h) => !h.quit).map((h) => h.name);
     if (id === this.me) { this.hu = hu; this.ui.battle(b, t); } else { this.watch.add(id); this.links.get(id)?.send({ k: 'battle', setup: t, field: b.f, hu }); }
