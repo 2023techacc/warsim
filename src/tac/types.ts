@@ -18,7 +18,7 @@ export interface TacSideSetup { label: string; nation: number; short: string; ti
 export interface TacSetup { /** 직접 정한 제한 시간(초) */ time?: number;
   kind: TacKind; seed: number; terrain: Terrain; place: string; prov: number;
   attacker: TSide; sides: [TacSideSetup, TacSideSetup]; trench: number; night: boolean;
-  /** 전략 지도의 사단 번호. 바로 전투면 비어 있다. */ atk: number[]; def: number[]; op: 'battle' | 'raid' | 'ambush' | 'escort' | 'quick' | 'drill'; /** 봇이 걸어온 습격이나 매복 */ bot?: boolean;
+  /** 전략 지도의 사단 번호. 바로 전투면 비어 있다. */ atk: number[]; def: number[]; op: 'battle' | 'raid' | 'ambush' | 'quick' | 'drill'; /** 봇이 걸어온 습격이나 매복 */ bot?: boolean;
 }
 export interface HumanResult { pid: string; side: TSide; kills: number; deaths: number; captures: number; quit: boolean; won: boolean }
 export interface TacResult { winner: TSide; quit: boolean; losses: [number, number]; humans: HumanResult[] }

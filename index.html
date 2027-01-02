@@ -1751,10 +1751,6 @@ var OPS = {
 	ambush: {
 		name: "보급대 매복",
 		gain: `이기면 적 사단의 보급이 ${CUT}시간 끊깁니다.`
-	},
-	escort: {
-		name: "보급대 호위",
-		gain: "이기면 우리 사단의 조직력과 병력이 회복됩니다."
 	}
 };
 /** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
@@ -1842,8 +1838,7 @@ function battleSetup(S, M, b) {
 	return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, "battle");
 }
 function opSetup(S, M, p, prov, op) {
-	const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
-	return op === "escort" ? make(S, M, S.divs[p.div].loc, "ambush", foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
+	return make(S, M, prov, op, [p.div], enemiesAt(S, prov, p.side).map((d) => d.id), op);
 }
 /** 봇이 걸어온 습격이나 매복 */
 var raidSetup = (S, M, x) => ({
@@ -1995,15 +1990,16 @@ function applyResult(S, M, t, r) {
 			d.men = Math.max(3, d.men - 4);
 		}
 		common.push(`${names(D)}의 보급이 ${CUT}시간 끊깁니다.`);
-	} else if (t.op === "escort") {
-		for (const d of D) {
-			d.org = Math.min(100, d.org + 18);
-			d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8));
-		}
-		common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
 	} else {
 		hit(A, 8);
-		common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`);
+		common.push(`${names(A)}의 조직력이 ${Math.round(8 / Math.sqrt(A.length))} 떨어졌습니다.`);
+		if (r.humans.some((h) => h.won && !h.quit && h.side !== t.attacker)) {
+			for (const d of D) {
+				d.org = Math.min(100, d.org + 18);
+				d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8));
+			}
+			common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
+		}
 	}
 	const small = t.op !== "battle";
 	for (const h of r.humans) {
@@ -14072,11 +14068,7 @@ var Session = class {
 			}
 			case "op":
 				if (this.b) return no("지금은 다른 전투가 진행 중입니다.");
-				if (![
-					"raid",
-					"ambush",
-					"escort"
-				].includes(a.op) || !raidTargets(S, M, p).includes(a.prov)) return no("지금은 그 작전을 할 수 없습니다.");
+				if (!["raid", "ambush"].includes(a.op) || !raidTargets(S, M, p).includes(a.prov)) return no("지금은 그 작전을 할 수 없습니다.");
 				this.begin(opSetup(S, M, p, a.prov, a.op));
 				return this.enter(id);
 			case "defend": {
@@ -15368,9 +15360,8 @@ function warScreen(ses, exit, intro) {
 	const opsBox = (S, p) => {
 		const to = raidTargets(S, M, p), off = ses.live ? " disabled" : "";
 		if (!to.length) return `<p class="note">${battleOf(S, p.div) ? "사단이 교전 중이라 작전에 자원할 수 없습니다." : p.raidAt > S.hour ? `작전은 ${p.raidAt - S.hour}시간 뒤 다시 자원할 수 있습니다.` : "맞닿은 적이 없어 자원할 작전이 없습니다."}</p>`;
-		return `<h3 class="sec">자원 작전</h3><div class="stack">${to.map((r) => `<div class="ops"><b>${M.provs[r].name}</b><div class="chips fit"><button data-op="raid" data-prov="${r}"${off}>${OPS.raid.name}</button><button data-op="ambush" data-prov="${r}"${off}>${OPS.ambush.name}</button></div></div>`).join("")}
-      <div class="ops"><b>우리 사단</b><button data-op="escort" data-prov="${to[0]}"${off}>${OPS.escort.name}</button></div></div>
-      <p class="note">${OPS.raid.name}: ${OPS.raid.gain} 매복: ${OPS.ambush.gain} 호위: ${OPS.escort.gain}</p>`;
+		return `<h3 class="sec">자원 작전</h3><div class="stack">${to.map((r) => `<div class="ops"><b>${M.provs[r].name}</b><div class="chips fit"><button data-op="raid" data-prov="${r}"${off}>${OPS.raid.name}</button><button data-op="ambush" data-prov="${r}"${off}>${OPS.ambush.name}</button></div></div>`).join("")}</div>
+      <p class="note">${OPS.raid.name}: ${OPS.raid.gain} 매복: ${OPS.ambush.gain}</p>`;
 	};
 	/** 앉을 수 있는 자리 전부 */
 	const seatList = (S, sides) => `<select data-sel="seat" aria-label="자리">${sides.map((i) => {
@@ -15590,7 +15581,7 @@ function warScreen(ses, exit, intro) {
 		put(".score", S.names.map((n, i) => i).sort((a, b) => Number(S.team[b] === mine) - Number(S.team[a] === mine) || a - b).map((i) => `<span class="n${i} ${S.team[i] === mine ? "ally" : "foe"}${S.out[i] ? " out" : ""}">${S.names[i].short} <b>${vpOf(S, M, i)}</b></span>`).join(""));
 		const scout = p && !ses.live ? intel(S, p.side) : null;
 		const raid = p && !ses.live && S.winner === null ? incoming(S, p) : null;
-		put(".live", raid ? `<b>${raid.op === "raid" ? "적 야간 습격" : "적 매복"}, ${Math.max(1, raid.at - S.hour)}시간 남음</b><br>${raid.op === "raid" ? `습격대가 ${josa(divLabel(S.divs[raid.to]), "을")} 노립니다. 막지 못하면 참호가 무너지고 조직력이 깎입니다.` : `${divLabel(S.divs[raid.to])}의 보급대를 노립니다. 막지 못하면 보급이 끊깁니다.`} 나서지 않으면 부대가 알아서 맞섭니다.<br><button data-k="defend">막으러 가기</button>` : scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(", "))} 참전. ` : ""}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? "<br><button data-k=\"join\">함께 싸우기</button>" : ""}` : "");
+		put(".live", raid ? `<b>${raid.op === "raid" ? "적 야간 습격" : "적 매복"}, ${Math.max(1, raid.at - S.hour)}시간 남음</b><br>${raid.op === "raid" ? `습격대가 ${josa(divLabel(S.divs[raid.to]), "을")} 노립니다. 막으면 적 조직력이 깎이고, 뚫리면 우리 참호가 무너지고 조직력이 깎입니다.` : `${divLabel(S.divs[raid.to])}의 보급대를 노립니다. 직접 호위해 이기면 조직력과 병력이 회복되고, 뚫리면 보급이 끊깁니다.`} 나서지 않으면 부대가 알아서 맞섭니다.<br><button data-k="defend">${raid.op === "raid" ? "진지 지키러 가기" : "보급대 호위하기"}</button>` : scout ? `<b>정찰 보고</b><br>${esc(scout.text)}<br><button data-go="${scout.prov}">위치 보기</button> <button data-k="read">확인</button>` : ses.live && !cx.game ? `<b>${esc(ses.live.place)} ${KINDS[ses.live.kind].name} 진행 중</b><br>${ses.live.names.length ? `${esc(ses.live.names.join(", "))} 참전. ` : ""}전쟁의 시간은 멈춰 있습니다.${ses.canJoinLive() ? "<br><button data-k=\"join\">함께 싸우기</button>" : ""}` : "");
 		if (!typing()) put(".panel", tab === "cmd" ? panel(S) : logs(S));
 		app.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
 		put(".act", actBar(S));

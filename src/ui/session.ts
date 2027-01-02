@@ -311,7 +311,7 @@ export class Session {
       }
       case 'op': {
         if (this.b) return no('지금은 다른 전투가 진행 중입니다.');
-        if (!['raid', 'ambush', 'escort'].includes(a.op) || !raidTargets(S, M, p).includes(a.prov)) return no('지금은 그 작전을 할 수 없습니다.');
+        if (!['raid', 'ambush'].includes(a.op) || !raidTargets(S, M, p).includes(a.prov)) return no('지금은 그 작전을 할 수 없습니다.');
         this.begin(opSetup(S, M, p, a.prov, a.op)); return this.enter(id);
       }
       case 'defend': {

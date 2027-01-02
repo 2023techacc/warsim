@@ -12,11 +12,10 @@ export function joinable(S: State, p: Player): Battle | null {
 }
 /** 매복에 당한 사단의 보급이 끊기는 시간. 작전 간격(18시간)보다 짧아야 적이 내내 굶지 않는다. */
 const CUT = 12;
-export type Op = 'raid' | 'ambush' | 'escort';
+export type Op = 'raid' | 'ambush';
 export const OPS: Record<Op, { name: string; gain: string }> = {
   raid: { name: '야간 습격', gain: '이기면 적의 조직력과 참호를 깎습니다.' },
   ambush: { name: '보급대 매복', gain: `이기면 적 사단의 보급이 ${CUT}시간 끊깁니다.` },
-  escort: { name: '보급대 호위', gain: '이기면 우리 사단의 조직력과 병력이 회복됩니다.' },
 };
 /** 전투가 없을 때 병사와 사단장이 자원하는 작전 */
 export function raidTargets(S: State, M: WorldMap, p: Player): number[] {
@@ -65,8 +64,7 @@ export function battleSetup(S: State, M: WorldMap, b: Battle): TacSetup {
   return make(S, M, b.prov, kindOf(S, M, b), b.atk, b.def, 'battle');
 }
 export function opSetup(S: State, M: WorldMap, p: Player, prov: number, op: Op): TacSetup {
-  const foes = enemiesAt(S, prov, p.side).map((d) => d.id);
-  return op === 'escort' ? make(S, M, S.divs[p.div].loc, 'ambush', foes, [p.div], op) : make(S, M, prov, op, [p.div], foes, op);
+  return make(S, M, prov, op, [p.div], enemiesAt(S, prov, p.side).map((d) => d.id), op);
 }
 /** 봇이 걸어온 습격이나 매복 */
 export const raidSetup = (S: State, M: WorldMap, x: Raid): TacSetup => ({ ...make(S, M, S.divs[x.to].loc, x.op, [x.by], [x.to], x.op), bot: true });
@@ -139,10 +137,14 @@ export function applyResult(S: State, M: WorldMap, t: TacSetup, r: TacResult): M
   } else if (attackWon) {
     for (const d of D) { d.cutUntil = S.hour + CUT; d.men = Math.max(3, d.men - 4); }
     common.push(`${names(D)}의 보급이 ${CUT}시간 끊깁니다.`);
-  } else if (t.op === 'escort') {
-    for (const d of D) { d.org = Math.min(100, d.org + 18); d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8)); }
-    common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
-  } else { hit(A, 8); common.push(`${names(A)}의 조직력이 8 떨어졌습니다.`); }
+  } else {
+    hit(A, 8); common.push(`${names(A)}의 조직력이 ${Math.round(8 / Math.sqrt(A.length))} 떨어졌습니다.`);
+    // 사람이 직접 호위해 지켜 낸 보급은 넉넉히 들어온다.
+    if (r.humans.some((h) => h.won && !h.quit && h.side !== t.attacker)) {
+      for (const d of D) { d.org = Math.min(100, d.org + 18); d.men = Math.max(d.men, Math.min(capOf(S, d)[0], d.men + 8)); }
+      common.push(`${names(D)}의 조직력과 병력이 회복됐습니다.`);
+    }
+  }
 
   const small = t.op !== 'battle';
   for (const h of r.humans) {

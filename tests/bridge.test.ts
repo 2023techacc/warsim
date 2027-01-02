@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { applyResult, battleSetup, joinable, kindOf, opSetup, raidTargets } from '../src/sim/bridge';
+import { applyResult, battleSetup, joinable, kindOf, opSetup, raidSetup, raidTargets } from '../src/sim/bridge';
 import { addMerit, newPlayer, newState, retreat, step, takeSeat } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
 import { josa } from '../src/sim/text';
@@ -40,18 +40,20 @@ test('지친 수비대는 전투에서 지면 바로 물러난다', () => {
   }
   throw new Error('공격 전투를 찾지 못함');
 });
-test('매복에 성공하면 적 보급이 끊기고, 호위에 성공하면 우리 사단이 회복한다', () => {
+test('매복에 성공하면 적 보급이 끊기고, 매복을 직접 막아 내면 우리 사단이 회복한다', () => {
   for (let s = 1; s < 60; s++) {
     const M = makeMap(s), S = newState(M, s), p = newPlayer('me', '나', 0);
     S.players.push(p); takeSeat(S, p, 'soldier', 1);
     for (let i = 0; i < 30 && !raidTargets(S, M, p).length; i++) step(S, M);
     const to = raidTargets(S, M, p)[0];
     if (to === undefined) continue;
-    const a = opSetup(S, M, p, to, 'ambush'), e = opSetup(S, M, p, to, 'escort');
+    const a = opSetup(S, M, p, to, 'ambush'), e = raidSetup(S, M, { op: 'ambush', by: a.def[0], to: p.div, at: S.hour });
     expect([a.attacker, e.attacker]).toEqual([0, 1]);
     applyResult(S, M, a, result(a, 0, true));
     for (const i of a.def) expect(S.divs[i].cutUntil).toBe(S.hour + 12);
     const d = S.divs[p.div]; d.org = 50; d.men = 60;
+    applyResult(S, M, e, { ...result(e, 0, true), humans: [] });
+    expect([d.org, d.men]).toEqual([50, 60]); // 부대가 알아서 막았을 때는 지키기만 한다.
     applyResult(S, M, e, result(e, 0, true));
     expect([d.org, d.men]).toEqual([68, 68]);
     return;
