@@ -41,6 +41,8 @@ legend { margin-bottom: 6px; }
 .nat .n2[aria-pressed=true] { background: #2c7564; color: #fff; } .nat .n3[aria-pressed=true] { background: #7355a6; color: #fff; } .nat .n4[aria-pressed=true] { background: #8a6a10; color: #fff; } .nat .n5[aria-pressed=true] { background: #5d636c; color: #fff; }
 .step { display: flex; align-items: center; gap: 6px; } .step > span { flex: 1; font-size: 15px; } .step > button { width: 38px; padding: 6px 0; text-align: center; } .step > b { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; } .step .chips button { padding: 6px 10px; }
 .tpl { display: grid; gap: 6px; background: var(--od2); border-radius: 6px; padding: 10px 12px; } .tpl h4 { font-size: 15px; margin: 0; display: flex; align-items: center; justify-content: space-between; } .tpl h4 button { min-height: 36px; padding: 4px 10px; font-size: 14px; font-weight: 400; }
+.secs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--dark); border-radius: 6px; padding: 4px; } .secs button { background: none; box-shadow: none; padding: 8px 2px; } .secs button[aria-pressed=true] { background: var(--ink); font-weight: 700; }
+.lv { display: grid; gap: 4px; } .lv > span { font-size: 15px; } .lv .chips { gap: 4px; } .lv .chips button { flex: 1 1 auto; padding: 6px 8px; font-size: 15px; } .link { min-height: 0; padding: 2px 8px; font-size: 14px; }
 .sub2 { font-size: 14px; color: var(--dim); margin-top: 4px; }
 .realm { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; } .realm li { display: grid; grid-template-columns: 62px 1fr; gap: 8px; font-size: 14px; line-height: 1.45; } .realm b { font-size: 15px; }
 .atlas { position: fixed; inset: 0; z-index: 5; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 400px; background: var(--od); } .atlas canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
@@ -49,8 +51,8 @@ legend { margin-bottom: 6px; }
 .desc { font-size: 15px; line-height: 1.45; min-height: 2.9em; }
 .tip:empty { display: none; } .tip button { width: 100%; background: var(--gold); color: var(--dark); font-weight: 700; } .tip button:hover:not(:disabled) { background: #ffe07a; }
 .start .ops button { width: 100%; margin-top: 8px; } .ops b small { color: var(--gold); }
-.tabs { display: grid; grid-template-columns: 1fr 1.2fr 1.4fr 1fr; gap: 4px; background: var(--dark); border-radius: 6px; padding: 4px; }
-.tabs button { background: none; box-shadow: none; padding: 8px 4px; } .tabs button[aria-pressed=true] { background: var(--ink); font-weight: 700; }
+.tabs { display: grid; grid-template-columns: auto auto auto auto auto; gap: 2px; background: var(--dark); border-radius: 6px; padding: 4px; }
+.tabs button { background: none; box-shadow: none; padding: 8px 2px; white-space: nowrap; } .tabs button[aria-pressed=true] { background: var(--ink); font-weight: 700; }
 .err { background: #6b3527; padding: 10px 14px; border-radius: 4px; }
 .code { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .code b { font: 400 44px/1 var(--head); letter-spacing: .08em; color: var(--gold); user-select: all; }
 .people { list-style: none; display: grid; gap: 4px; } .people li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 12px; background: var(--dark); border-radius: 4px; font-weight: 600; } .people span { font-weight: 400; color: var(--dim); text-align: right; }

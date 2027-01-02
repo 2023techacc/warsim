@@ -1,13 +1,14 @@
 import { applyResult, raidSetup } from './bridge';
-import { battleOf, botLevel, clock, enemiesAt, radio, seatOfDiv, skillOf, turnOrder } from './engine';
+import { battleOf, clock, enemiesAt, radio, seatId, seatOfDiv, skillOf, turnOrder } from './engine';
+import { seatLevel } from './platoon';
 import { rand, range } from './rng';
 import { josa } from './text';
 import type { Div, Player, Raid, State, WorldMap } from './types';
 
 /** 사람이 있는 사단에는 이만큼 먼저 알려 막으러 나갈 틈을 준다. */
 export const WARN = 5;
-/** 같은 사단을 다시 노리기까지, 그리고 한 나라가 다음 작전을 벌이기까지(쉬움, 보통, 어려움) */
-const REST = 48, GAP = [84, 46, 26];
+/** 같은 사단을 다시 노리기까지, 그리고 한 나라가 다음 작전을 벌이기까지(쉬움부터 최강까지) */
+const REST = 48, GAP = [84, 46, 26, 16], OFTEN = [0, 2, 1, 0.5];
 
 /** 이 사람의 사단을 노리고 다가오는 적 */
 export const incoming = (S: State, p: Player): Raid | undefined => (p.div < 0 ? undefined : S.raids?.find((x) => x.to === p.div));
@@ -16,7 +17,7 @@ const can = (S: State, M: WorldMap, a: Div, e: Div) =>
 
 /** 봇 사단장의 야간 습격과 보급대 매복. 밤에는 습격, 낮에는 매복을 한다. */
 export function runRaids(S: State, M: WorldMap) {
-  if (S.lesson) return;
+  if (S.lesson || S.rules?.raids === 0) return;
   if (S.raids?.length) {
     const due = S.raids.filter((x) => S.hour >= x.at);
     // 그사이 어느 쪽이든 자리를 떴거나 싸움이 붙었으면 없던 일이 된다.
@@ -26,9 +27,9 @@ export function runRaids(S: State, M: WorldMap) {
   const t = clock(S.hour).hour, op = t >= 19 ? 'raid' : t >= 6 && t <= 16 ? 'ambush' : null;
   if (!op) return;
   for (const side of turnOrder(S)) {
-    const sd = S.sides[side], lv = botLevel(S, side);
+    const sd = S.sides[side], lv = seatLevel(S, S.seats[seatId(S, side, 'S', 0)]), gap = GAP[lv] * OFTEN[S.rules?.raids ?? 2];
     if (S.out[side]) continue;
-    sd.nextRaid ??= S.hour + Math.round(range(S, 0.4, 1) * GAP[lv]);
+    sd.nextRaid ??= S.hour + Math.round(range(S, 0.4, 1) * gap);
     if (S.hour < sd.nextRaid) continue;
     const pairs = S.divs.filter((d) => d.alive && d.side === side && !seatOfDiv(S, d).human && d.supplied && d.org > 50 && d.moveTo < 0 && !battleOf(S, d.id))
       .flatMap((d) => M.provs[d.loc].adj.flatMap((q) => enemiesAt(S, q, side)).filter((e) => S.hour >= (e.raidRest ?? 0) && can(S, M, d, e) && (op === 'raid' || e.supplied)).map((e) => {
@@ -38,7 +39,7 @@ export function runRaids(S: State, M: WorldMap) {
       }));
     const c = pairs.sort((a, b) => b.s - a.s)[0];
     if (!c) continue;
-    sd.nextRaid = S.hour + Math.round(range(S, 0.7, 1.3) * GAP[lv]); c.e.raidRest = S.hour + REST;
+    sd.nextRaid = S.hour + Math.round(range(S, 0.7, 1.3) * gap); c.e.raidRest = S.hour + REST;
     const x: Raid = { op, by: c.d.id, to: c.e.id, at: S.hour };
     if (!S.players.some((p) => p.div === c.e.id)) { settle(S, M, x); continue; }
     x.at += WARN; (S.raids ??= []).push(x);

@@ -4,8 +4,10 @@ export type Side = number;
 export type ModeId = 'classic' | 'tri' | 'alliance' | 'civil' | 'invasion' | 'custom';
 export type ShapeId = 'continent' | 'highland' | 'isles' | 'lake' | 'steppe' | 'forest' | 'metro' | 'isthmus' | 'channel' | 'diagonal' | 'fjord' | 'pocket' | 'island' | 'horseshoe' | 'peninsula' | 'plateau' | 'wild' | 'giant' | 'wild3' | 'twoisles' | 'wild4' | 'tri' | 'tribay' | 'quad' | 'quadsea';
 export type CorpsNo = 0 | 1;
-/** 0 쉬움, 1 보통, 2 어려움 */
-export type BotLevel = 0 | 1 | 2;
+/** 0 쉬움, 1 보통, 2 어려움, 3 최강 */
+export type BotLevel = 0 | 1 | 2 | 3;
+/** -1이면 윗단계를 따른다. */
+export type LevelPick = BotLevel | -1;
 export type Terrain = 'plain' | 'forest' | 'hill' | 'city';
 
 export interface Province {
@@ -34,6 +36,8 @@ export interface DivOrder { kind: 'attack' | 'hold'; target: number; since: numb
 /** 보병, 기갑, 포병사단 */
 export type DivKind = 'inf' | 'armor' | 'art';
 export interface Div {
+  /** 세부 설정으로 바꾼 공격력과 방어력 배율 */ ak?: number; dk?: number;
+  /** 최강 사단장이 정해 둔 움직임. lock 시각까지 lockTo로 간다. */ lock?: number; lockTo?: number;
   id: number; side: Side; corps: CorpsNo; num: number; kind: DivKind; /** 편제 번호 */ tpl?: number; seat: number;
   loc: number; men: number; tanks: number; guns: number; org: number; dig: number;
   supplied: boolean; outH: number; cutUntil: number;
@@ -74,15 +78,29 @@ export interface Player {
 export interface Tpl { inf: number; arm: number; art: number }
 /** 편제 하나와, 그 편제로 만들 사단 수 */
 export interface Unit extends Tpl { n: number }
+/** 지휘관 한 사람. 성격과 능력은 0~100이고 -1이면 무작위 */
+export interface SeatRules { lv: LevelPick; aggr: number; loyal: number; skill: number }
+/** men은 차례로 소총병, 기관총병, 대전차병, 박격포병 수. job은 0 알아서, 1 정면, 2 우회, 3 후방 */
+export interface SquadRules { lv: LevelPick; men: [number, number, number, number]; job: number }
+export interface PlatoonRules { lv: LevelPick; squads: SquadRules[] }
 /** 세부 설정: 나라마다 다르게 정할 수 있는 것 */
 export interface NationRules {
   army: Unit[];
   /** 생산력 % */ prod: number; /** 시작 재고 0 없음, 1 보통, 2 넉넉 */ stock: number; /** 폭격기 한도 */ air: number; /** 지휘관 능력 0 서투름, 1 보통, 2 정예 */ staff: number;
+  /** 이 나라 봇의 난이도 */ bot: LevelPick;
+  /** 모두 %. 공격력, 방어력, 이동 속도, 조직력 회복 속도 */ atk: number; def: number; speed: number; heal: number;
+  /** 모두 %. 시작할 때의 조직력, 병력과 장비, 참호 */ org: number; fill: number; dig: number;
+  /** 모두 %. 전투에서 병사 체력과 다시 나오는 데 걸리는 시간 */ hp: number; wait: number;
+  /** 따로 정한 지휘관. 번호는 seatNo */ seats: Record<number, SeatRules>; /** 따로 짠 소대. 번호는 사단 차례 */ plats: Record<number, PlatoonRules>;
 }
-export interface Rules { days: number; nations: NationRules[] }
+export interface Rules {
+  days: number; nations: NationRules[];
+  /** 습격과 매복 0 없음, 1 드물게, 2 보통, 3 자주 */ raids: number;
+  /** 모두 %. 지도 포격의 세기, 직접 싸우는 전투의 예비대와 제한 시간 */ shell: number; men: number; time: number;
+}
 /** 통째로 JSON이라 그대로 저장하고 전송한다. */
 export interface State {
-  v: 2; /** 사람이 없는 편 봇의 난이도 */ level: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
+  v: 2; /** 상대 봇의 난이도 */ level: BotLevel; /** 사람이 있는 편 봇의 난이도. 없으면 보통 */ ally?: BotLevel; /** 지휘 훈련: hold는 봇 전원 정지, mine은 0번 나라 사단장만 움직임 */ lesson?: 'hold' | 'mine';
   /** 직접 정한 세부 설정. 없으면 기본값 */ rules?: Rules; /** 직접 짠 나라 구성 */ world?: World;
   seed: number; rng: number; hour: number; mode: ModeId; shape: ShapeId;
   team: number[]; names: { name: string; short: string }[]; out: boolean[]; endHour: number;

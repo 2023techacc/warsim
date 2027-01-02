@@ -198,7 +198,7 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     }
     if (menu) return `<h2>메뉴</h2>${multi ? `<p>방 코드 <b>${ses.code}</b>. 중간에 들어온 친구도 봇의 자리를 맡을 수 있습니다.</p><ul class="people">${ses.people.map((q) => `<li><b>${esc(q.name)}</b><span>${seatName(S, q.id)}</span></li>`).join('')}</ul>` : '<p>진행 상황은 이 브라우저에 자동 저장됩니다.</p>'}
         ${p ? `<h3>자리 바꾸기</h3><p>비운 자리는 봇이 이어받습니다. 공훈은 처음부터 쌓습니다.</p><div class="joinrow">${seatList(S, [p.side])}<button data-k="sit">바꾸기</button></div>` : ''}
-        ${ses.boss ? `<h3>상대 봇 난이도</h3><div class="chips fit">${LEVELS.map((l) => `<button data-level="${l.id}" ${press(S.level === l.id)}>${l.name}</button>`).join('')}</div>` : ''}
+        ${ses.boss ? (['level', 'ally'] as const).map((k) => `<h3>${k === 'level' ? '상대 봇' : '우리 편 봇'} 난이도</h3><div class="chips fit">${LEVELS.map((l) => `<button data-${k}="${l.id}" ${press((S[k] ?? 1) === l.id)}>${l.name}</button>`).join('')}</div>`).join('') + (S.rules ? '<p class="note">커스텀에서 따로 정한 나라, 지휘관, 소대는 그대로입니다.</p>' : '') : ''}
         <div class="row"><button class="go" data-k="closemenu">돌아가기</button><button data-k="help">도움말</button>${multi ? '<button data-k="copy">초대 링크 복사</button>' : ''}<button data-k="title">${ses.role === 'guest' ? '방 나가기' : multi ? '전쟁 끝내기' : '전쟁 포기'}</button></div>`;
     return '';
   };
@@ -256,7 +256,8 @@ export function warScreen(ses: Session, exit: (to?: string) => void, intro: bool
     const b = (e.target as HTMLElement).closest('button');
     if (!b) return;
     const d = b.dataset, S = st(), p = me(), q = view.sel, cmd = (c: Cmd) => act(c);
-    if (d.level) ses.setLevel(Number(d.level) as BotLevel);
+    if (d.level) ses.setLevel('level', Number(d.level) as BotLevel);
+    if (d.ally) ses.setLevel('ally', Number(d.ally) as BotLevel);
     else if (d.speed) ses.setSpeed(Number(d.speed));
     else if (d.tab) { tab = d.tab as typeof tab; app.querySelector('.panel')!.scrollTop = 0; }
     else if (d.go) { const n = Number(d.go); if (n >= 0) { view.sel = n; view.focus(n); } }

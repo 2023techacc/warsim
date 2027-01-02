@@ -7,9 +7,9 @@ import { TIME, GUNS, IDLE, LOB, type Bullet, type Cls, type Corpse, type Ev, typ
 
 const SPEED = 92, UNIT_R = 9;
 /** 난이도별로 엄폐물을 찾아 뛰는 거리, 엄폐를 따지는 정도, 떨어지는 폭탄을 알아채는 확률과 걸리는 시간. 쉬움은 따지지 않는다. */
-const REACH = [0, 90, 115], CARE = [0, 200, 240], WARY = [0, 0.5, 0.65], NOTICE = [0, 0.6, 0.5];
+const REACH = [0, 90, 115, 190], CARE = [0, 200, 240, 420], WARY = [0, 0.5, 0.65, 1], NOTICE = [0, 0.6, 0.5, 0.2];
 /** 공격하는 봇이 엄폐물로 뛰는 비율. 나머지는 계속 밀고 나간다. 모두 숨으면 공격이 지나치게 유리해진다. */
-const DUCK = 0.4;
+const DUCK = [0, 0.4, 0.4, 1];
 /** 포격은 상병부터, 폭격은 하사부터 부른다. 포격은 한 번 부르면 잠시 기다려야 한다. */
 export const SHELL_RANK = 2, SHELL_WAIT = 18;
 /** 박격포로 겨눈 자리. 너무 가깝거나 멀면 닿는 곳으로 옮긴다. */
@@ -59,7 +59,7 @@ export class Battle {
     const K = s.kind;
     this.rng = { rng: s.seed ^ 0x2f6e2b1 };
     this.f = field ?? makeField(s);
-    if (s.sides.some((q) => q.bot)) this.hides = hidePoints(this.f);
+    if (s.sides.some((q) => q.bot || q.squads?.some((x) => x.lv))) this.hides = hidePoints(this.f);
     this.g = makeGrid(this.f, 9);
     this.tg = makeGrid(this.f, 32);
     this.tickets = [s.sides[0].tickets, s.sides[1].tickets];
@@ -68,9 +68,10 @@ export class Battle {
     this.time = s.time ?? TIME[K];
     for (const side of [0, 1] as TSide[]) {
       const def = side !== s.attacker, small = K === 'raid' || (K === 'ambush' && !def);
-      const per = small ? 5 : 6, squads = K === 'raid' || K === 'ambush' ? 2 : 3;
-      for (let q = 0; q < squads; q++) for (let k = 0; k < per; k++) {
-        const u = this.blank(side, q, k === 1 ? 'mg' : k === 2 || (k === 3 && K !== 'ambush' && (q === 1 || (K === 'siege' && !def))) ? 'at' : k === 4 && q === 1 && !small ? 'mortar' : 'rifle');
+      // 습격과 매복은 적은 인원으로 벌이는 작전이라 분대 둘만 나간다.
+      const own = s.sides[side].squads, squads = Math.min(own?.length ?? 3, K === 'raid' || K === 'ambush' ? 2 : 4);
+      for (let q = 0; q < squads; q++) for (let k = 0, men = own?.[q]?.men, per = Math.min(men?.length ?? 6, small ? 5 : 8); k < per; k++) {
+        const u = this.blank(side, q, men ? men[k] : k === 1 ? 'mg' : k === 2 || (k === 3 && K !== 'ambush' && (q === 1 || (K === 'siege' && !def))) ? 'at' : k === 4 && q === 1 && !small ? 'mortar' : 'rifle');
         this.units.push(u);
         this.place(u, def && K !== 'control');
       }
@@ -134,9 +135,9 @@ export class Battle {
   private blank(side: TSide, squad: number, cls: Cls): Unit {
     const g = GUNS[cls];
     return {
-      id: this.units.length, side, squad, cls, hu: -1, x: 0, y: 0, vx: 0, vy: 0, a: side ? Math.PI : 0, hp: 100, alive: true, respawn: 0,
+      id: this.units.length, side, squad, lv: this.s.sides[side].squads?.[squad]?.lv ?? this.s.sides[side].bot, cls, hu: -1, x: 0, y: 0, vx: 0, vy: 0, a: side ? Math.PI : 0, hp: 100, alive: true, respawn: 0,
       mag: g.mag, reload: 0, cd: 0, special: g.count, spCd: 4, supp: 0, crouch: false, heat: 0, lastHurt: -9, lastShot: -9, seen: side ? [0, 1e9] : [1e9, 0], step: 0,
-      supply: 0, target: -1, tTank: false, react: 0, burst: 0, pause: 0, hold: 0, think: rand(this.rng) * 0.2, path: [], repath: 0, spot: -1, flank: true, dash: -3, flee: 0,
+      supply: 0, target: -1, tTank: false, react: 0, burst: 0, pause: 0, hold: 0, think: rand(this.rng) * 0.2, path: [], repath: 0, spot: -1, flank: true, dash: -3, flee: 0, heal: 0,
     };
   }
   /** 공격 쪽은 방금 뺏은 거점 뒤, 수비 쪽은 다음 거점 뒤에서 나온다. */
@@ -160,7 +161,7 @@ export class Battle {
     for (let i = 0; i < 30; i++) {
       const sx = hide ? 190 : amb ? 200 : 40;
       u.x = Math.max(20, Math.min(this.f.w - 20, sp.x + range(this.rng, -sx, sx)));
-      const y = hide ? sp.y + (u.squad ? 1 : -1) * range(this.rng, 190, 330) : sp.y + (amb ? (u.squad ? 75 : -75) : (u.squad - 1) * 150) + range(this.rng, -60, 60) * (amb ? 0.4 : 1);
+      const y = hide ? sp.y + (u.squad ? 1 : -1) * range(this.rng, 190, 330) : sp.y + (amb ? (u.squad ? 75 : -75) : (u.squad === 3 ? 0 : u.squad - 1) * 150) + range(this.rng, -60, 60) * (amb ? 0.4 : 1);
       u.y = Math.max(20, Math.min(this.f.h - 20, y));
       if (!this.stuck(u.x, u.y, 12)) return;
     }
@@ -436,12 +437,12 @@ export class Battle {
   private hurt(u: Unit, dmg: number, side: TSide, by: number) {
     if (!u.alive) return;
     const me = this.hum(u), h = by >= 0 && u.side !== side ? this.hum(this.units[by]) : null;
-    u.hp -= dmg * (me ? [0.42, 0.62, 0.78][this.s.sides[1 - u.side].bot] : 1);
+    u.hp -= (dmg / (this.s.sides[u.side].hp ?? 1)) * (me ? [0.42, 0.62, 0.78, 0.9][by >= 0 && this.units[by].side !== u.side ? this.units[by].lv : this.s.sides[1 - u.side].bot] : 1);
     u.lastHurt = this.t; u.supp = Math.min(1, u.supp + 0.3);
     if (h) { h.hit = 0.18; this.ev({ k: 'hit', x: u.x, y: u.y, hu: this.units[by].hu }); }
     if (me) this.ev({ k: 'hurt', x: u.x, y: u.y, hu: u.hu });
     if (u.hp > 0) return;
-    u.alive = false; u.respawn = me ? (this.tickets[u.side] > 0 ? 4 : 2) : range(this.rng, 6, 10);
+    u.alive = false; u.respawn = (me ? (this.tickets[u.side] > 0 ? 4 : 2) : range(this.rng, 6, 10)) * (this.s.sides[u.side].wait ?? 1);
     this.losses[u.side]++;
     this.bury({ x: u.x, y: u.y, a: u.a, side: u.side });
     if (h) { h.kills++; this.ev({ k: 'kill', x: u.x, y: u.y, hu: this.units[by].hu }); }
@@ -477,14 +478,16 @@ export class Battle {
   // ───────── 봇 병사 ─────────
   private bot(u: Unit, dt: number) {
     if (u.still) { u.vx = u.vy = 0; return; }
-    const lv = this.s.sides[u.side].bot, skill = this.s.sides[u.side].skill, attacking = u.side === this.s.attacker;
+    const lv = u.lv, skill = lv === 3 ? 1 : this.s.sides[u.side].skill, attacking = u.side === this.s.attacker;
     u.think -= dt; u.repath -= dt; u.hold -= dt; u.pause -= dt; u.dash -= dt; u.flee -= dt;
     if (u.think <= 0) { u.think = 0.2 + rand(this.rng) * 0.08; this.think(u, attacking, skill); }
 
     const tx = u.tTank ? this.tanks[u.target] : this.units[u.target];
     const ok = u.target >= 0 && (u.tTank ? (tx as Tank).hp > 0 : (tx as Unit).alive);
     if (ok) {
-      const want = Math.atan2(tx.y - u.y, tx.x - u.x);
+      // 최강은 움직이는 적의 앞을 겨눈다.
+      const lead = lv === 3 && !u.tTank ? Math.hypot(tx.x - u.x, tx.y - u.y) / 1250 : 0, mx = lead && (tx as Unit).vx * lead, my = lead && (tx as Unit).vy * lead;
+      const want = Math.atan2(tx.y + my - u.y, tx.x + mx - u.x);
       u.a += ang(want - u.a) * Math.min(1, dt * 9);
       u.react -= dt;
       const d = Math.hypot(tx.x - u.x, tx.y - u.y);
@@ -492,11 +495,11 @@ export class Battle {
       if (u.tTank && u.cls !== 'mortar' && u.react <= 0 && u.special > 0 && u.spCd <= 0 && d < lob) { this.special(u, tx.x, tx.y); u.spCd = 4; }
       else if ((!u.tTank || (tx as Tank).truck) && u.react <= 0 && u.pause <= 0 && Math.abs(ang(want - u.a)) < 0.25) {
         const foe = u.tTank ? null : tx as Unit;
-        const err = 3.3 - skill * 1.3 + [1, 0, -0.1][lv] + (foe ? Math.hypot(foe.vx, foe.vy) / 260 + (foe.crouch ? 0.25 : 0) : -0.8);
+        const err = 3.3 - skill * 1.3 + [1, 0, -0.1, -1.2][lv] + (foe ? Math.hypot(foe.vx, foe.vy) / 260 + (foe.crouch ? 0.25 : 0) : -0.8);
         const a = want + (rand(this.rng) + rand(this.rng) - 1) * 0.11 * err;
         if (this.shoot(u, a, err) && --u.burst <= 0) {
           u.burst = u.cls === 'rifle' ? 2 : u.cls === 'mg' ? 9 : 4;
-          u.pause = range(this.rng, 0.8, 2) * (1.5 - skill * 0.6) * [1.45, 1, 1][lv];
+          u.pause = range(this.rng, 0.8, 2) * (1.5 - skill * 0.6) * [1.45, 1, 1, 0.3][lv];
         }
       }
     } else if (Math.hypot(u.vx, u.vy) > 15) u.a += ang(Math.atan2(u.vy, u.vx) - u.a) * Math.min(1, dt * 7);
@@ -516,7 +519,7 @@ export class Battle {
   }
 
   private think(u: Unit, attacking: boolean, skill: number) {
-    const lv = this.s.sides[u.side].bot;
+    const lv = u.lv;
     // 표적
     const R = this.s.night ? 340 : 560;
     let best = R, tgt = -1, tank = false;
@@ -526,7 +529,7 @@ export class Battle {
     }
     if (!tank) for (const e of this.units) {
       if (!e.alive || e.side === u.side) continue;
-      const d = Math.hypot(e.x - u.x, e.y - u.y) * (e.id === u.target ? 0.75 : 1) * (e.crouch ? 1.15 : 1);
+      const d = Math.hypot(e.x - u.x, e.y - u.y) * (e.id === u.target ? 0.75 : 1) * (e.crouch ? 1.15 : 1) * (lv === 3 ? 0.6 + this.cover(e) * 0.7 + e.hp / 250 : 1);
       if (d < best && this.sees(u.x, u.y, e.x, e.y)) { best = d; tgt = e.id; }
     }
     // 쏠 사람이 없거나 차량이 더 가까우면 보급 차량을 노린다.
@@ -536,13 +539,13 @@ export class Battle {
       if (d < best && this.sees(u.x, u.y, k.x, k.y)) { best = d; tgt = k.id; tank = true; }
     }
     if (tgt !== u.target || tank !== u.tTank) {
-      if (tgt >= 0 && u.target < 0) { u.react = range(this.rng, 0.3, 0.75) * (1.5 - skill * 0.7) * [1.7, 1, 0.75][this.s.sides[u.side].bot]; u.hold = attacking ? range(this.rng, 1, 2.4) : 4; }
+      if (tgt >= 0 && u.target < 0) { u.react = range(this.rng, 0.3, 0.75) * (1.5 - skill * 0.7) * [1.7, 1, 0.75, 0.3][lv]; u.hold = attacking ? range(this.rng, 1, 2.4) : 4; }
       u.target = tgt; u.tTank = tank;
     } else if (tgt >= 0 && u.hold < -range(this.rng, 1.2, 3)) u.hold = attacking ? range(this.rng, 0.9, 2.2) : 4;
     if (u.cls === 'mortar') { if (u.special > 0 && u.spCd <= 0) this.lob(u, attacking, skill); }
-    else if (tgt >= 0 && !tank && u.cls !== 'at' && u.special > 0 && u.spCd <= 0 && best > 95 && best < 250 && rand(this.rng) < [0.006, 0.025, 0.045][this.s.sides[u.side].bot] + this.cover(this.units[tgt]) * 0.05) {
-      const e = this.units[tgt];
-      this.special(u, e.x + range(this.rng, -26, 26), e.y + range(this.rng, -26, 26)); u.spCd = 9;
+    else if (tgt >= 0 && !tank && u.cls !== 'at' && u.special > 0 && u.spCd <= 0 && best > 95 && best < 250 && rand(this.rng) < [0.006, 0.025, 0.045, 0.14][lv] + this.cover(this.units[tgt]) * 0.05) {
+      const e = this.units[tgt], miss = lv === 3 ? 8 : 26, lead = lv === 3 ? 0.7 : 0;
+      this.special(u, e.x + e.vx * lead + range(this.rng, -miss, miss), e.y + e.vy * lead + range(this.rng, -miss, miss)); u.spCd = lv === 3 ? 4 : 9;
     }
 
     if (this.f.gate && attacking && tgt < 0 && !this.breached && this.zone > 0 && u.special > 0 && u.spCd <= 0) {
@@ -550,7 +553,7 @@ export class Battle {
       if (d < (u.cls === 'at' ? 430 : 235) && d > 70) { this.special(u, g.x + Math.sign(u.x - g.x) * 14, g.y + range(this.rng, -24, 24)); u.spCd = 3.5; }
     }
 
-    if (lv && (this.dodge(u, lv) || (tgt >= 0 && !tank && this.takeCover(u, this.units[tgt], attacking, lv)))) return;
+    if (lv && (this.dodge(u, lv) || (lv === 3 && this.fallBack(u)) || (tgt >= 0 && !tank && this.takeCover(u, this.units[tgt], attacking, lv)))) return;
     // 갈 곳
     if (u.repath > 0) return;
     u.repath = 1.1 + rand(this.rng) * 0.7;
@@ -569,11 +572,12 @@ export class Battle {
       u.path = Math.hypot(x - u.x, y - u.y) > 30 ? route(this.g, u.x, u.y, x, y) : [];
       return;
     }
-    const def = !attacking, zi = this.s.kind === 'control' ? this.pickZone(u) : def && u.squad === 2 && this.zone + 1 < this.f.zones.length && this.cur.prog < 0.3 ? this.zone + 1 : Math.min(this.zone, this.f.zones.length - 1);
+    const job = this.s.sides[u.side].squads?.[u.squad]?.job ?? 0, flank = job ? job === 2 : u.squad !== 1;
+    const def = !attacking, zi = this.s.kind === 'control' ? this.pickZone(u) : def && (job ? job === 3 : u.squad === 2) && this.zone + 1 < this.f.zones.length && this.cur.prog < 0.3 ? this.zone + 1 : Math.min(this.zone, this.f.zones.length - 1);
     const z = this.f.zones[zi];
     const dz = Math.hypot(z.x - u.x, z.y - u.y);
-    if (attacking && this.s.kind !== 'control' && u.flank && dz > 420 && u.squad !== 1) {
-      const wy = Math.max(60, Math.min(this.f.h - 60, z.y + (u.squad === 0 ? -250 : 250)));
+    if (attacking && this.s.kind !== 'control' && u.flank && dz > 420 && flank) {
+      const wy = Math.max(60, Math.min(this.f.h - 60, z.y + (u.squad % 2 === 0 && (u.squad === 0 || job > 0) ? -250 : 250)));
       const wx = z.x - (this.s.attacker === 0 ? 1 : -1) * 260;
       if (Math.hypot(wx - u.x, wy - u.y) < 110) u.flank = false;
       else { u.path = route(this.g, u.x, u.y, wx, wy + ((u.id % 5) - 2) * 26); u.spot = -1; return; }
@@ -612,7 +616,7 @@ export class Battle {
     if (u.dash > -3 || this.s.kind === 'ambush' && !attacking) return false;
     const now = guard(this.f, u.x, u.y, e.x, e.y), z = this.cur, goal = attacking && this.s.kind !== 'control';
     if (now > 0.45) return false;
-    if (goal && rand(this.rng) > DUCK) { u.dash = 0; return false; }
+    if (goal && rand(this.rng) > DUCK[lv]) { u.dash = 0; return false; }
     let best: Pos | null = null, bs = now + 0.12;
     for (const p of this.hides) {
       const d = Math.hypot(p.x - u.x, p.y - u.y);
@@ -626,6 +630,24 @@ export class Battle {
     if (!best) return false;
     u.path = route(this.g, u.x, u.y, best.x, best.y); u.spot = -1;
     u.dash = Math.hypot(best.x - u.x, best.y - u.y) / 90 + 0.5; u.repath = u.dash + 1;
+    return true;
+  }
+  /** 최강은 크게 다치면 적이 못 보는 곳으로 물러나 회복한 뒤 돌아온다. */
+  private fallBack(u: Unit): boolean {
+    if (u.heal > 0) {
+      if (u.hp < 85 && this.t < u.heal) { if (!u.path.length) u.hold = 1; return true; }
+      u.heal = 0; u.repath = 0; return false;
+    }
+    if (u.hp > 45 || this.left(u.side) < 4) return false;
+    const foes = this.units.filter((e) => e.alive && e.side !== u.side && Math.hypot(e.x - u.x, e.y - u.y) < 620);
+    if (!foes.length) return false;
+    let best: Pos | null = null, bs = 260;
+    for (const p of this.hides) {
+      const d = Math.hypot(p.x - u.x, p.y - u.y);
+      if (d < bs && foes.every((e) => Math.hypot(e.x - p.x, e.y - p.y) > 130 && !this.sees(p.x, p.y, e.x, e.y))) { bs = d; best = p; }
+    }
+    if (!best) return false;
+    u.path = route(this.g, u.x, u.y, best.x, best.y); u.spot = -1; u.dash = 0; u.flee = bs / 90 + 0.5; u.heal = this.t + 9;
     return true;
   }
   /** 떨어질 포탄과 수류탄을 알아채면 그 자리를 벗어난다. 포격은 참호 안에서 버티는 편이 낫다. */
@@ -660,7 +682,7 @@ export class Battle {
 
   /** 박격포 봇: 아군 누구든 겨누고 있는 적이면 벽 너머라도 쏜다. 적이 몰린 곳을 먼저 친다. */
   private lob(u: Unit, attacking: boolean, skill: number) {
-    const lv = this.s.sides[u.side].bot, g = this.f.gate;
+    const lv = u.lv, g = this.f.gate;
     if (g && attacking && !this.breached && this.zone > 0) {
       const d = Math.hypot(g.x - u.x, g.y - u.y);
       if (d > LOB[0] + 20 && d < LOB[1]) { this.special(u, g.x, g.y); u.spCd = 4.5; return; }
@@ -674,9 +696,9 @@ export class Battle {
       if (s > best) { best = s; at = e; }
     }
     if (!at) { u.spCd = 0.8; return; }
-    const err = [75, 48, 30][lv] * (1.4 - skill * 0.5);
+    const err = [75, 48, 30, 8][lv] * (1.4 - skill * 0.5);
     this.special(u, at.x + at.vx * 0.9 + range(this.rng, -err, err), at.y + at.vy * 0.9 + range(this.rng, -err, err));
-    u.spCd = [9, 6.5, 5.2][lv];
+    u.spCd = [9, 6.5, 5.2, 2.2][lv];
   }
 
   /** 쟁탈전: 분대마다 맡은 거점이 있고, 이미 우리 것이면 다른 곳을 돕는다. */
@@ -817,16 +839,22 @@ export class Battle {
     }
     // 부를 수 있는 사람이 없는 편은 봇이 포격과 폭격을 부른다.
     for (const side of [0, 1] as TSide[]) {
-      if (this.shells[side] > 0 && this.shellCd[side] <= 0 && this.t > 25 && !this.humans.some((h) => !h.quit && h.side === side && h.rank >= SHELL_RANK) && rand(this.rng) < dt * [0.03, 0.06, 0.09][this.s.sides[side].bot]) {
+      if (this.shells[side] > 0 && this.shellCd[side] <= 0 && this.t > 25 && !this.humans.some((h) => !h.quit && h.side === side && h.rank >= SHELL_RANK) && rand(this.rng) < dt * [0.03, 0.06, 0.09, 0.3][this.s.sides[side].bot]) {
         const z = K === 'control' ? this.f.zones[Math.floor(rand(this.rng) * 3)] : this.cur;
         const foes = this.units.filter((u) => u.alive && u.side !== side && Math.hypot(u.x - z.x, u.y - z.y) < 330);
-        if (foes.length > 2) { const e = foes[Math.floor(rand(this.rng) * foes.length)]; this.callShells(side, e.x, e.y); }
+        if (foes.length > 2) { const e = this.crowd(foes, side); this.callShells(side, e.x, e.y); }
       }
-      if (this.strikes[side] <= 0 || this.t < 45 || this.humans.some((h) => !h.quit && h.side === side && h.rank >= 4) || rand(this.rng) > dt * 0.06) continue;
+      if (this.strikes[side] <= 0 || this.t < 45 || this.humans.some((h) => !h.quit && h.side === side && h.rank >= 4) || rand(this.rng) > dt * (this.s.sides[side].bot === 3 ? 0.3 : 0.06)) continue;
       const z = K === 'control' ? this.f.zones[Math.floor(rand(this.rng) * 3)] : this.cur;
       const foes = this.units.filter((u) => u.alive && u.side !== side && Math.hypot(u.x - z.x, u.y - z.y) < 330);
-      if (foes.length > 3) { const e = foes[Math.floor(rand(this.rng) * foes.length)]; this.callStrike(side, e.x, e.y); }
+      if (foes.length > 3) { const e = this.crowd(foes, side); this.callStrike(side, e.x, e.y); }
     }
+  }
+  /** 포격할 적. 최강은 가장 많이 몰린 곳을 고른다. */
+  private crowd(foes: Unit[], side: TSide): Unit {
+    if (this.s.sides[side].bot < 3) return foes[Math.floor(rand(this.rng) * foes.length)];
+    const near = (e: Unit) => foes.reduce((a, o) => a + (Math.hypot(o.x - e.x, o.y - e.y) < 95 ? 1 - this.cover(o) * 0.6 : 0), 0);
+    return foes.reduce((a, e) => (near(e) > near(a) ? e : a));
   }
   /** 쟁탈전: 어느 편이든 거점을 뺏을 수 있고, 거점이 적은 편은 예비대가 줄어든다. */
   private contest(dt: number) {

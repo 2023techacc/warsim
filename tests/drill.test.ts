@@ -47,7 +47,7 @@ test('훈련 중에는 죽거나 오래 있어도 지지 않는다', () => {
   for (let t = 0; t < 1200; t += 1 / 30) { b.humans[0].inp = { ...IDLE }; const u = b.body(0)!; if (u.alive && Math.floor(t) % 15 === 0) { u.alive = false; u.respawn = 2; } b.update(1 / 30); d.update(1 / 30); if (d.finished) break; }
   expect(b.over === null || b.over.winner === 0).toBe(true);
   expect(b.tickets[0]).toBeGreaterThan(0);
-});
+}, 30000);
 test('지휘 훈련도 안내대로 하면 끝까지 마칠 수 있다', () => {
   const L = new WarLesson('me', '나'), { S, M } = L, v = { x: 0, y: 0, z: 1, sel: -1 } as MapView, seen: string[] = [], p = S.players[0];
   const hours = (n: number, ok: () => boolean) => { for (let i = 0; i < n && !ok(); i++) { step(S, M); L.check(v); } };

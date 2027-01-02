@@ -3,7 +3,7 @@ import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, qu
 import { makeMap } from '../sim/map';
 import { incoming } from '../sim/raids';
 import { modeWith } from '../sim/modes';
-import { cleanRules, divCount } from '../sim/rules';
+import { cleanLevel, cleanRules, divCount } from '../sim/rules';
 import { blankWorld } from '../sim/world';
 import { settle } from './rulesEdit';
 import type { BotLevel, Cmd, Level, ModeId, Player, Rules, ShapeId, State, Terrain, World, WorldMap } from '../sim/types';
@@ -16,7 +16,7 @@ import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 
 export type Role = 'soldier' | Level;
 export interface Pick { side: number; role: Role; idx: number }
-export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; level: BotLevel; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
+export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; /** 상대 봇과 우리 편 봇의 난이도 */ level: BotLevel; ally: BotLevel; /** 세부 설정과 직접 구성을 쓰는지 */ custom: boolean; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
@@ -31,7 +31,7 @@ export interface Ui {
 const RATE = [0, 0.8, 2.5, 7];
 const text = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 const ok = (msg = ''): Result => ({ ok: true, msg }), no = (msg: string): Result => ({ ok: false, msg });
-export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, rules: null, qrules: null, world: null });
+export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: false, rules: null, qrules: null, world: null });
 /** 남이 보낸 선택을 실제로 있는 값으로 다듬는다. */
 function cleanPick(x: unknown, cfg: Cfg): Pick {
   const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeWith(cfg.mode, cfg.world).nations.length;
@@ -69,7 +69,7 @@ export class Session {
     this.ui.war();
   }
   startWar(): boolean {
-    const M = makeMap(this.cfg.seed, this.cfg.shape, this.cfg.world), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level, this.cfg.rules);
+    const M = makeMap(this.cfg.seed, this.cfg.shape, this.cfg.world), S = newState(M, this.cfg.seed, this.cfg.mode, this.cfg.level, this.cfg.rules, this.cfg.ally);
     S.rng = (Math.random() * 1e9) | 0; // 같은 지도로 다시 해도 다르게 흘러간다.
     this.S = S; this.M = M; this.started = true; this.speed = 0; this.logSent = 0;
     for (const q of this.people) this.seatNew(q);
@@ -84,7 +84,7 @@ export class Session {
   startQuick() {
     const c = this.cfg;
     this.started = true;
-    const lv = (i: number) => (this.people.some((q) => q.pick.side === i) ? 1 : c.level);
+    const lv = (i: number) => (this.people.some((q) => q.pick.side === i) ? c.ally : c.level);
     this.begin(withQuick(quickSetup(c.tac, c.terrain, c.attacker, (Math.random() * 1e9) | 0, [lv(0), lv(1)]), c.qrules));
     for (const q of this.people) this.enter(q.id);
     this.castRoom();
@@ -97,7 +97,7 @@ export class Session {
     const l = this.lesson = new WarLesson(this.me, this.name);
     this.S = l.S; this.M = l.M; this.started = true; this.speed = 0; this.ui.war();
   }
-  setLevel(n: BotLevel) { if (this.S && this.boss) { this.S.level = n; this.cfg.level = n; this.poke(); this.ui.dirty(); } }
+  setLevel(k: 'level' | 'ally', n: BotLevel) { if (this.S && this.boss) { this.S[k] = n; this.cfg[k] = n; this.poke(); this.ui.dirty(); } }
   backToLobby() { this.started = false; this.S = null; this.M = null; this.b = null; this.live = null; this.castRoom(); this.ui.lobby(); }
 
   async host(): Promise<void> {
@@ -208,6 +208,7 @@ export class Session {
       case 'bye': this.up!.onClose = () => {}; this.ui.lost('방장이 방을 닫았습니다.'); break;
       case 'room': {
         const was = this.started, c = m.cfg as Cfg;
+        c.level = cleanLevel(c.level); c.ally = cleanLevel(c.ally);
         c.world = c.mode === 'custom' ? makeMap(c.seed, c.shape, c.world ?? blankWorld(2)).world! : null;
         if (c.rules) c.rules = cleanRules(c.rules, c.mode, c.world);
         if (c.qrules) c.qrules = cleanQuick(c.qrules, c.tac, c.attacker);
@@ -217,6 +218,7 @@ export class Session {
       }
       case 'war': {
         const s = m.s as State, first = !this.S;
+        s.level = cleanLevel(s.level); s.ally = cleanLevel(s.ally);
         if (s.rules) s.rules = cleanRules(s.rules, s.mode, s.world);
         if (!m.full && this.S) s.log = [...this.S.log, ...s.log.filter((l) => l.id > (this.S!.log.at(-1)?.id ?? 0))].slice(-160);
         if (!this.M || this.M.seed !== s.seed || this.M.shape !== s.shape || JSON.stringify(this.M.world) !== JSON.stringify(s.world)) this.M = makeMap(s.seed, s.shape, s.world);

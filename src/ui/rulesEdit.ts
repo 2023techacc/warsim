@@ -1,51 +1,86 @@
 import { baseQuick, cleanQuick, type QuickRules } from '../sim/bridge';
 import { modeOf } from '../sim/modes';
-import { PRESETS, UNIT_MAX, baseRules, cleanRules, fill, isArmor, type Preset } from '../sim/rules';
-import type { Rules, Unit } from '../sim/types';
+import { PLATOONS, SQUAD_MAX, cleanSeat, stdPlatoon } from '../sim/platoon';
+import { PCT_RANGE, PRESETS, UNIT_MAX, armyCount, baseRules, cleanRules, fill, isArmor, type Preset } from '../sim/rules';
+import type { PlatoonRules, Rules, SeatRules, Unit } from '../sim/types';
 import type { Cfg } from './session';
 import { refit } from './worldEdit';
 
-/** 세부 설정에서 보고 있는 나라 */
-export const view = { tab: 0 };
+/** 세부 설정에서 보고 있는 나라, 묶음, 지휘관, 사단 */
+export const view = { tab: 0, sec: 'army', seat: 0, plat: 0 };
 /** 편제를 한꺼번에 바꾼다. 전체 사단 수와 기갑사단 수는 그대로 둔다. */
 const preset = (army: Unit[], p: Preset): Unit[] => fill(p, army.reduce((a, u) => a + u.n, 0), army.filter(isArmor).reduce((a, u) => a + u.n, 0));
 export const isPreset = (army: Unit[], p: Preset) => JSON.stringify(preset(army, p)) === JSON.stringify(army);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const rulesOf = (c: Cfg): Rules => c.rules ?? baseRules(c.mode, c.world);
+export const quickOf = (c: Cfg): QuickRules => c.qrules ?? baseQuick(c.tac, c.attacker);
+/** 기본값과 똑같으면 null로 둔다. */
+export const tidyRules = (x: unknown, c: Cfg): Rules | null => { const r = cleanRules(x, c.mode, c.world); return same(r, baseRules(c.mode, c.world)) ? null : r; };
+export const tidyQuick = (x: unknown, c: Cfg): QuickRules | null => { const r = cleanQuick(x, c.tac, c.attacker); return same(r, baseQuick(c.tac, c.attacker)) ? null : r; };
+export const newSeat = (): SeatRules => ({ lv: -1, aggr: -1, loyal: -1, skill: -1 });
+
+/** 소대 하나를 고친다. path는 lv, preset, add, del.0, q.0.lv, q.0.job, q.0.men.2 가운데 하나 */
+function editPlatoon(old: PlatoonRules | undefined, path: string[], rel: boolean, arg: string): PlatoonRules {
+  const p = structuredClone(old ?? stdPlatoon()), by = Number(arg), [k, i, f, c] = path, q = p.squads[Number(i)];
+  if (k === 'lv') p.lv = by as PlatoonRules['lv'];
+  else if (k === 'preset') p.squads = structuredClone((PLATOONS.find((x) => x.id === arg) ?? PLATOONS[0]).squads);
+  else if (k === 'add') { if (p.squads.length < SQUAD_MAX) p.squads.push({ lv: -1, men: [4, 1, 1, 0], job: 0 }); }
+  else if (k === 'del') { if (p.squads.length > 1) p.squads.splice(Number(i), 1); }
+  else if (q && f === 'lv') q.lv = by as PlatoonRules['lv'];
+  else if (q && f === 'job') q.job = by;
+  else if (q && f === 'men') { const n = Number(c); if (n in q.men && rel) q.men[n] = Math.max(0, q.men[n] + by); }
+  return p;
+}
 /** 단추 하나를 누른 결과. 화면만 바뀌면 null */
-export function editRules(c: Cfg, v: string, saved: unknown): { rules: Rules | null } | null {
+export function editRules(c: Cfg, v: string): { rules: Rules | null } | null {
   if (v === 'off') return { rules: null };
-  if (v === 'on') return { rules: c.rules ?? cleanRules(saved ?? baseRules(c.mode, c.world), c.mode, c.world) };
-  if (v.startsWith('tab=')) { view.tab = Number(v.slice(4)); return null; }
-  if (!c.rules) return null;
-  const R = structuredClone(c.rules), [path, arg] = v.split(/[:=]/), by = Number(arg);
-  if (path === 'days') R.days += by;
+  const cut = v.search(/[:=]/), rel = v[cut] === ':', path = cut < 0 ? v : v.slice(0, cut), arg = cut < 0 ? '' : v.slice(cut + 1), by = Number(arg);
+  if (path === 'tab') { view.tab = by; view.seat = view.plat = 0; return null; }
+  if (path === 'sec') { view.sec = arg; return null; }
+  if (path === 'seat' || path === 'plat') { view[path] = by; return null; }
+  const R = structuredClone(rulesOf(c)), [i, k, u, ...rest] = path.split('.');
+  if (path === 'days' || path === 'raids' || path === 'shell' || path === 'men' || path === 'time') R[path] = rel ? R[path] + by : by;
   else {
-    const [i, k, u, f] = path.split('.'), n = R.nations[Number(i)], t = n?.army[Number(u)];
+    const n = R.nations[Number(i)], t = n?.army[Number(u)];
     if (!n) return null;
     if (k === 'same') R.nations = R.nations.map(() => structuredClone(n));
     else if (k === 'preset') n.army = preset(n.army, PRESETS.find((p) => p.id === arg) ?? PRESETS[0]);
     else if (k === 'add') { if (n.army.length < UNIT_MAX) n.army.push({ inf: 4, arm: 2, art: 2, n: 1 }); }
     else if (k === 'del') { if (n.army.length > 1) n.army.splice(Number(u), 1); }
-    else if (k === 'u' && t) t[f as keyof Unit] += by;
+    else if (k === 'u' && t) t[rest[0] as keyof Unit] += by;
+    else if (k === 's') {
+      const s = n.seats[Number(u)] ?? newSeat(), f = rest[0] as 'aggr';
+      if (rest[0] === 'lv') s.lv = by as SeatRules['lv']; else s[f] = !rel ? by : s[f] < 0 ? 50 : Math.max(0, s[f] + by);
+      n.seats[Number(u)] = s;
+    } else if (k === 'sall') { const s = cleanSeat(n.seats[Number(u)]); for (let j = 3; j < 3 + armyCount(n); j++) if (s) n.seats[j] = { ...s }; else delete n.seats[j]; }
+    else if (k === 'p') n.plats[Number(u)] = editPlatoon(n.plats[Number(u)], rest, rel, arg);
+    else if (k === 'pall') { const p = n.plats[Number(u)]; for (let j = 0; j < armyCount(n); j++) if (p) n.plats[j] = structuredClone(p); else delete n.plats[j]; }
+    else if (k === 'bot') n.bot = by as SeatRules['lv'];
     else if (k === 'stock' || k === 'staff') n[k] = by;
-    else if (k === 'prod' || k === 'air') n[k] += by;
+    else if (k === 'prod' || k === 'air' || k in PCT_RANGE) { const f = k as 'prod'; n[f] = rel ? n[f] + by : by; }
   }
-  return { rules: cleanRules(R, c.mode, c.world) };
+  return { rules: tidyRules(R, c) };
 }
 export function editQuick(c: Cfg, v: string): { qrules: QuickRules | null } {
   if (v === 'off') return { qrules: null };
-  const R = structuredClone(c.qrules ?? baseQuick(c.tac, c.attacker)), [path, arg] = v.split(/[:=]/), by = Number(arg);
-  const [i, k] = path.split('.'), s = R.sides[Number(i)];
-  if (path === 'time') R.time += by;
+  const cut = v.search(/[:=]/), rel = v[cut] === ':', path = cut < 0 ? v : v.slice(0, cut), arg = cut < 0 ? '' : v.slice(cut + 1), by = Number(arg);
+  const R = structuredClone(quickOf(c)), [i, k, ...rest] = path.split('.'), s = R.sides[Number(i)];
+  if (path === 'time' || path === 'trench') R[path] += by;
+  else if (path === 'night') R.night = by === 1;
+  else if (s && k === 'p') s.plat = editPlatoon(s.plat, rest, rel, arg);
+  else if (s && k === 'same') R.sides = [structuredClone(s), structuredClone(s)];
+  else if (s && k === 'bot') s.bot = by as SeatRules['lv'];
   else if (s && k === 'skill') s.skill = by;
-  else if (s && (k === 'tickets' || k === 'tanks' || k === 'strikes' || k === 'shells')) s[k] += by;
-  return { qrules: cleanQuick(R, c.tac, c.attacker) };
+  else if (s && (k === 'tickets' || k === 'tanks' || k === 'strikes' || k === 'shells' || k === 'hp' || k === 'wait')) s[k] += by;
+  return { qrules: tidyQuick(R, c) };
 }
-/** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. */
+/** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. 세부 설정은 커스텀에서만 쓴다. */
 export function settle(c: Cfg, change: Partial<Cfg>) {
+  if (!c.custom) { c.rules = c.qrules = null; if (c.mode === 'custom') { c.mode = 'classic'; change = { ...change, mode: 'classic' }; } }
   const m = modeOf(c.mode);
   if (!m.shapes.includes(c.shape)) { c.shape = m.shapes[0]; change = { ...change, shape: c.shape }; }
   if (c.mode !== 'custom') c.world = null;
   else if (!c.world || change.shape || change.seed !== undefined) refit(c, !change.world);
-  if (c.rules) c.rules = change.mode ? baseRules(c.mode, c.world) : cleanRules(c.rules, c.mode, c.world);
-  if (c.qrules) c.qrules = change.tac ? baseQuick(c.tac, c.attacker) : cleanQuick(c.qrules, c.tac, c.attacker);
+  if (c.rules) c.rules = change.mode && !change.rules ? null : tidyRules(c.rules, c);
+  if (c.qrules) c.qrules = change.tac && !change.qrules ? null : tidyQuick(c.qrules, c);
 }

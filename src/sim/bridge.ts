@@ -1,8 +1,9 @@
-import { addMerit, battleOf, botLevel, divLabel, enemiesAt, hostile, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
+import { addMerit, battleOf, divLabel, enemiesAt, hostile, log, playerLevel, retreat, seatOfDiv, short, skillOf } from './engine';
 import { rand } from './rng';
+import { botLevel, cleanPlatoon, platoonLevel, squadsFor, toSquads } from './platoon';
 import { airMax, capOf } from './rules';
 import { josa } from './text';
-import type { Battle, BotLevel, Div, Player, Raid, Side, State, Terrain, WorldMap } from './types';
+import type { Battle, BotLevel, Div, LevelPick, PlatoonRules, Player, Raid, Side, State, Terrain, WorldMap } from './types';
 import { KINDS, TIME, type TacKind, type TacResult, type TacSetup, type TacSideSetup, type TSide } from '../tac/types';
 
 /** 이 사람이 지금 들어갈 수 있는 전투 */
@@ -38,15 +39,16 @@ function sideSetup(S: State, ds: Div[], side: Side, back: Div[]): TacSideSetup {
   const n = Math.max(1, ds.length);
   const sum = (f: (d: Div) => number) => ds.reduce((a, d) => a + f(d), 0);
   const org = sum((d) => d.org) / n, men = sum((d) => d.men), tanks = sum((d) => d.tanks);
-  const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n;
+  const cmd = sum((d) => skillOf(S, seatOfDiv(S, d))) / n, R = S.rules?.nations[side], bot = ds[0] ? platoonLevel(S, ds[0]) : botLevel(S, side), squads = squadsFor(S, ds, bot);
   return {
     label: ds.map(divLabel).join(', ') || '수비대', nation: side, short: short(S, side),
-    tickets: Math.round(18 + Math.min(200, men) * 0.16 + org * 0.1),
+    tickets: Math.round((18 + Math.min(200, men) * 0.16 + org * 0.1) * ((S.rules?.men ?? 100) / 100)),
     skill: Math.min(1, 0.2 + org / 190 + cmd * 0.25),
     tanks: Math.min(2, Math.round(tanks / 20)),
     strikes: Math.min(1, S.sides[side].air),
     shells: Math.min(9, Math.round(((sum((d) => d.guns) + back.reduce((a, d) => a + d.guns, 0)) / 12) * (ds.every((d) => d.supplied) ? 1 : 0.5))),
-    ammo: ds.every((d) => d.supplied) ? 1 : 0.5, bot: botLevel(S, side),
+    ammo: ds.every((d) => d.supplied) ? 1 : 0.5, bot,
+    ...(squads ? { squads } : {}), ...(R && R.hp !== 100 ? { hp: R.hp / 100 } : {}), ...(R && R.wait !== 100 ? { wait: R.wait / 100 } : {}),
   };
 }
 /** 전투 종류마다 다른 병력 규모. tickets는 전장 밖에 있는 예비대 수다. */
@@ -77,6 +79,7 @@ function make(S: State, M: WorldMap, prov: number, kind: TacKind, atk: number[],
   return shape({
     kind, seed: (S.seed * 31 + S.hour * 977 + prov) | 0, terrain: M.provs[prov].terrain, place: M.provs[prov].name, prov,
     attacker, sides: attacker ? [d, a] : [a, d], trench: Math.max(0, ...D.map((x) => x.dig)), night: false, atk, def, op,
+    ...(S.rules && S.rules.time !== 100 ? { time: Math.round((TIME[kind] * S.rules.time) / 100) } : {}),
   });
 }
 /** 전략 없이 바로 한 판 */
@@ -85,22 +88,28 @@ export function quickSetup(kind: TacKind, terrain: Terrain, attacker: TSide, see
   return shape({ kind, seed, terrain, place: KINDS[kind].name, prov: -1, attacker, sides: [side(0), side(1)], trench: kind === 'control' ? 0 : 0.5, night: false, atk: [], def: [], op: 'quick' });
 }
 /** 바로 전투의 세부 설정 */
-export interface QuickSide { tickets: number; tanks: number; strikes: number; shells: number; /** 0 신병, 1 보통, 2 정예 */ skill: number }
-export interface QuickRules { time: number; sides: [QuickSide, QuickSide] }
+export interface QuickSide { tickets: number; tanks: number; strikes: number; shells: number; /** 0 신병, 1 보통, 2 정예 */ skill: number; /** 봇 난이도 */ bot: LevelPick; /** 체력과 다시 나오는 시간(%) */ hp: number; wait: number; /** 따로 짠 소대 */ plat?: PlatoonRules }
+export interface QuickRules { time: number; /** 참호 깊이(%) */ trench: number; night: boolean; sides: [QuickSide, QuickSide] }
 /** 탄약고 습격과 매복은 전장이 좁아 전차가 없고, 상륙하는 쪽은 전차를 못 싣는다. */
 export const tankOk = (kind: TacKind, attacker: TSide, side: number) => kind !== 'raid' && kind !== 'ambush' && !(kind === 'landing' && side === attacker);
 export function baseQuick(kind: TacKind, attacker: TSide): QuickRules {
-  return { time: TIME[kind], sides: quickSetup(kind, 'plain', attacker, 1).sides.map((s) => ({ tickets: s.tickets, tanks: s.tanks, strikes: s.strikes, shells: s.shells, skill: 1 })) as QuickRules['sides'] };
+  const t = quickSetup(kind, 'plain', attacker, 1);
+  return { time: TIME[kind], trench: Math.round(t.trench * 100), night: t.night, sides: t.sides.map((s) => ({ tickets: s.tickets, tanks: s.tanks, strikes: s.strikes, shells: s.shells, skill: 1, bot: -1, hp: 100, wait: 100 })) as QuickRules['sides'] };
 }
 export function cleanQuick(x: unknown, kind: TacKind, attacker: TSide): QuickRules {
   const b = baseQuick(kind, attacker), o = (x ?? {}) as Partial<QuickRules>;
   const num = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or);
-  return { time: num(o.time, 90, 600, b.time), sides: b.sides.map((d, i) => { const q = ((Array.isArray(o.sides) ? o.sides[i] : null) ?? {}) as Partial<QuickSide>; return { tickets: num(q.tickets, 0, 150, d.tickets), tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 4, d.tanks) : 0, strikes: num(q.strikes, 0, 5, d.strikes), shells: num(q.shells, 0, 9, d.shells), skill: num(q.skill, 0, 2, 1) }; }) as QuickRules['sides'] };
+  return { time: num(o.time, 60, 900, b.time), trench: num(o.trench, 0, 100, b.trench), night: typeof o.night === 'boolean' ? o.night : b.night, sides: b.sides.map((d, i) => { const q = ((Array.isArray(o.sides) ? o.sides[i] : null) ?? {}) as Partial<QuickSide>; const plat = cleanPlatoon(q.plat); return { tickets: num(q.tickets, 0, 300, d.tickets), tanks: tankOk(kind, attacker, i) ? num(q.tanks, 0, 6, d.tanks) : 0, strikes: num(q.strikes, 0, 9, d.strikes), shells: num(q.shells, 0, 9, d.shells), skill: num(q.skill, 0, 2, 1), bot: num(q.bot, -1, 3, -1) as LevelPick, hp: num(q.hp, 25, 400, 100), wait: num(q.wait, 0, 300, 100), ...(plat ? { plat } : {}) }; }) as QuickRules['sides'] };
 }
 export function withQuick(t: TacSetup, q: QuickRules | null): TacSetup {
   if (!q) return t;
-  t.time = q.time;
-  t.sides.forEach((s, i) => { const r = q.sides[i]; Object.assign(s, { tickets: r.tickets, tanks: r.tanks, strikes: r.strikes, shells: r.shells, skill: [0.4, 0.65, 0.9][r.skill] }); });
+  t.time = q.time; t.trench = q.trench / 100; t.night = q.night;
+  t.sides.forEach((s, i) => { const r = q.sides[i]; Object.assign(s, { tickets: r.tickets, tanks: r.tanks, strikes: r.strikes, shells: r.shells, skill: [0.4, 0.65, 0.9][r.skill] });
+    if (r.bot >= 0) s.bot = r.bot as BotLevel;
+    if (r.hp !== 100) s.hp = r.hp / 100;
+    if (r.wait !== 100) s.wait = r.wait / 100;
+    if (r.plat) { s.squads = toSquads(r.plat, s.bot); if (r.plat.lv >= 0) s.bot = r.plat.lv as BotLevel; }
+  });
   return t;
 }
 export const tacSideOf = (t: TacSetup, S: State, nation: Side): TSide | -1 =>

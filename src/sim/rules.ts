@@ -1,5 +1,6 @@
 import { modeWith } from './modes';
-import type { DivKind, ModeId, NationRules, Rules, State, Tpl, Unit, World } from './types';
+import { cleanMap, cleanPlatoon, cleanSeat } from './platoon';
+import type { BotLevel, DivKind, ModeId, NationRules, Rules, State, Tpl, Unit, World } from './types';
 
 /** 편제: 대대 수로 정한다. 차례로 보병, 기갑, 포병사단 */
 export const BASE: [Tpl, Tpl, Tpl] = [{ inf: 5, arm: 1, art: 2 }, { inf: 5, arm: 4, art: 1 }, { inf: 5, arm: 0, art: 3 }];
@@ -39,24 +40,47 @@ export const KIND_NAME: Record<DivKind, string> = { inf: '보병사단', armor: 
 export const prodRate = (S: State, side: number) => (S.rules?.nations[side].prod ?? 100) / 100;
 export const airMax = (S: State, side: number) => S.rules?.nations[side].air ?? 2;
 
-export const armyCount = (n: NationRules) => n.army.reduce((a, u) => a + u.n, 0);
+export const armyCount = (n: Pick<NationRules, 'army'>) => n.army.reduce((a, u) => a + u.n, 0);
+/** 사단 차례마다 어느 편제가 들어가는지. 1군단이 앞쪽 절반이다. */
+export function slotTypes(army: Unit[]): number[] {
+  const divN = armyCount({ army }), half = Math.ceil(divN / 2);
+  // 기갑은 두 군단의 두 번째 자리부터 번갈아 들어간다.
+  const slots = Array.from({ length: half }, (_, i) => [(i + 1) % half, half + ((i + 1) % Math.max(1, divN - half))]).flat().filter((i, k, a) => i < divN && a.indexOf(i) === k), types = Array<number>(divN).fill(-1);
+  const all = army.flatMap((u, k) => Array<number>(u.n).fill(k)), rest = all.filter((k) => !isArmor(army[k]));
+  all.filter((k) => isArmor(army[k])).forEach((k, i) => { types[slots[i]] = k; });
+  // 보병 편제가 여럿이면 두 군단에 번갈아 나눈다.
+  const spots2 = [...Array(divN).keys()].filter((i) => types[i] < 0), order = [...spots2.filter((i) => i < half), ...spots2.filter((i) => i >= half)];
+  const lead = spots2.filter((i) => i < half).length, zip = Array.from({ length: Math.max(lead, order.length - lead) }, (_, i) => [i < lead ? order[i] : -1, order[lead + i] ?? -1]).flat().filter((i) => i >= 0);
+  rest.forEach((k, i) => { types[zip[i]] = k; });
+  return types;
+}
+export const divKinds = (n: Pick<NationRules, 'army'>): DivKind[] => slotTypes(n.army).map((k) => kindOfTpl(n.army[k]));
 /** 편제 묶음으로 사단 all개를 꾸린다. 그중 arm개가 기갑이다. */
 export const fill = (p: Preset, all: number, arm: number): Unit[] => {
   const g = p.art(all - arm);
   return [{ ...p.tpl[0], n: all - arm - g }, { ...p.tpl[1], n: arm }, ...(g ? [{ ...p.tpl[2], n: g }] : [])];
 };
 const baseArmy = (divs: number): Unit[] => fill(PRESETS[0], divs, Math.min(2, Math.floor(divs / 2)));
+const PCT = { atk: 100, def: 100, speed: 100, heal: 100, org: 90, fill: 100, dig: 30, hp: 100, wait: 100 };
+/** 백분율로 정하는 값의 범위 */
+export const PCT_RANGE: Record<keyof typeof PCT, [number, number]> = { atk: [25, 300], def: [25, 300], speed: [25, 300], heal: [0, 300], org: [20, 100], fill: [20, 150], dig: [0, 100], hp: [25, 400], wait: [0, 300] };
+export const ALL_RANGE: Record<'shell' | 'men' | 'time', [number, number]> = { shell: [0, 300], men: [25, 300], time: [50, 200] };
 /** 모드가 정한 기본 병력에서 출발한다. */
 export function baseRules(mode: ModeId, w?: World | null): Rules {
   const m = modeWith(mode, w);
-  return { days: m.days, nations: m.nations.map((n) => ({ army: baseArmy(n.divs), prod: 100, stock: 1, air: 2, staff: 1 })) };
+  return {
+    days: m.days, raids: 2, shell: 100, men: 100, time: 100,
+    nations: m.nations.map((n, i) => ({ army: baseArmy(n.divs), prod: 100, stock: 1, air: 2, staff: 1, bot: -1, ...PCT, dig: m.holdout === i ? 80 : 30, seats: {}, plats: {} })),
+  };
 }
 const num = (v: unknown, lo: number, hi: number, or: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : or);
+export const cleanLevel = (v: unknown) => num(v, 0, 3, 1) as BotLevel;
 /** 저장해 둔 값이나 남이 보낸 값을 쓸 수 있는 범위로 다듬는다. */
 export function cleanRules(x: unknown, mode: ModeId, w?: World | null): Rules {
   const base = baseRules(mode, w), o = (x ?? {}) as Partial<Rules>;
   return {
-    days: num(o.days, 6, 90, base.days),
+    days: num(o.days, 2, 120, base.days), raids: num(o.raids, 0, 3, 2),
+    shell: num(o.shell, ...ALL_RANGE.shell, 100), men: num(o.men, ...ALL_RANGE.men, 100), time: num(o.time, ...ALL_RANGE.time, 100),
     nations: base.nations.map((b, i) => {
       const n = ((Array.isArray(o.nations) ? o.nations[i] : null) ?? {}) as Partial<NationRules> & { inf?: unknown; armor?: unknown; tpl?: unknown };
       // 편제가 둘뿐이던 때의 설정도 읽는다.
@@ -68,7 +92,11 @@ export function cleanRules(x: unknown, mode: ModeId, w?: World | null): Rules {
         return { inf: num(q.inf, 1, TPL_MAX.inf, d.inf), arm: num(q.arm, 0, TPL_MAX.arm, d.arm), art: num(q.art, 0, TPL_MAX.art, d.art), n: c };
       });
       if (DIV_MAX - left < 1) army[0].n = 1;
-      return { army, prod: num(n.prod, 25, 400, 100), stock: num(n.stock, 0, 2, 1), air: num(n.air, 0, 6, 2), staff: num(n.staff, 0, 2, 1) };
+      const pct = Object.fromEntries(Object.entries(PCT_RANGE).map(([k, [lo, hi]]) => [k, num(n[k as 'dig'], lo, hi, b[k as 'dig'])])) as Record<keyof typeof PCT_RANGE, number>;
+      return {
+        army, prod: num(n.prod, 0, 1000, 100), stock: num(n.stock, 0, 2, 1), air: num(n.air, 0, 6, 2), staff: num(n.staff, 0, 2, 1), bot: num(n.bot, -1, 3, -1) as NationRules['bot'], ...pct,
+        seats: cleanMap(n.seats, 3 + armyCount({ army }), cleanSeat), plats: cleanMap(n.plats, armyCount({ army }), cleanPlatoon),
+      };
     }),
   };
 }

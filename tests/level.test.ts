@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { botLevel, newPlayer, newState, skillOf, step, takeSeat, upgrade, vpOf } from '../src/sim/engine';
+import { botLevel } from '../src/sim/platoon';
+import { newPlayer, newState, skillOf, step, takeSeat, upgrade, vpOf } from '../src/sim/engine';
 import { makeMap } from '../src/sim/map';
 import { fight, setup } from './helper';
 

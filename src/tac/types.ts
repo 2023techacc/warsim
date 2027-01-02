@@ -14,7 +14,10 @@ export const KINDS: Record<TacKind, { name: string; desc: string; atk: string; d
   raid: { name: '야간 습격', desc: '소수 정예로 어둠 속 탄약고를 노림', atk: '어둠을 틈타 적 탄약고를 점령하십시오.', def: '적 습격대로부터 탄약고를 지키십시오.' },
 };
 
-export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; /** 포격을 부를 수 있는 횟수 */ shells: number; ammo: number; bot: BotLevel }
+/** men이 없으면 전투 종류에 맞춘 기본 병과. job은 0 알아서, 1 정면, 2 우회, 3 후방 */
+export interface TacSquad { lv: BotLevel; men?: Cls[]; job?: number }
+export interface TacSideSetup { label: string; nation: number; short: string; tickets: number; skill: number; tanks: number; strikes: number; /** 포격을 부를 수 있는 횟수 */ shells: number; ammo: number; bot: BotLevel;
+  /** 분대마다 따로 정한 것. 없으면 기본 세 분대 */ squads?: TacSquad[]; /** 병사 체력과 다시 나오는 시간의 배율 */ hp?: number; wait?: number }
 export interface TacSetup { /** 직접 정한 제한 시간(초) */ time?: number;
   kind: TacKind; seed: number; terrain: Terrain; place: string; prov: number;
   attacker: TSide; sides: [TacSideSetup, TacSideSetup]; trench: number; night: boolean;
@@ -47,12 +50,12 @@ export interface Field {
 }
 
 export interface Unit {
-  id: number; side: TSide; squad: number; cls: Cls; x: number; y: number; vx: number; vy: number; a: number;
+  id: number; side: TSide; squad: number; /** 봇일 때의 난이도 */ lv: BotLevel; cls: Cls; x: number; y: number; vx: number; vy: number; a: number;
   /** 조종하는 사람 번호. 봇은 -1 */ hu: number;
   hp: number; alive: boolean; respawn: number; mag: number; reload: number; cd: number; special: number; spCd: number; /** 박격포탄 보충까지 모은 시간 */ supply: number;
   supp: number; crouch: boolean; heat: number; lastHurt: number; lastShot: number; /** 편마다 언제까지 보이는지 */ seen: [number, number]; step: number;
   target: number; tTank: boolean; react: number; burst: number; pause: number; hold: number; think: number;
-  path: Pos[]; repath: number; spot: number; flank: boolean; /** 가까운 엄폐물로 뛰는 중, 폭발을 피해 달아나는 중인 남은 시간 */ dash: number; flee: number; /** 훈련용 허수아비 */ still?: boolean;
+  path: Pos[]; repath: number; spot: number; flank: boolean; /** 가까운 엄폐물로 뛰는 중, 폭발을 피해 달아나는 중인 남은 시간 */ dash: number; flee: number; /** 물러나 회복하는 중이면 그만둘 시각 */ heal: number; /** 훈련용 허수아비 */ still?: boolean;
 }
 export interface Tank { id: number; side: TSide; truck: boolean; out: boolean; x: number; y: number; a: number; ta: number; hp: number; cd: number; mg: number; target: number; think: number; path: Pos[]; repath: number; seen: [number, number]; still?: boolean }
 export interface Bullet { x: number; y: number; vx: number; vy: number; side: TSide; by: number; dmg: number; left: number; gone: number; skip: Set<number>; rocket: boolean }

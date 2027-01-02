@@ -10,7 +10,7 @@ import type { TacKind, TSide } from '../src/tac/types';
 import { editQuick, editRules, settle } from '../src/ui/rulesEdit';
 import type { Cfg } from '../src/ui/session';
 
-const cfg = (x: Partial<Cfg> = {}): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, rules: null, qrules: null, world: null, ...x });
+const cfg = (x: Partial<Cfg> = {}): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: true, rules: null, qrules: null, world: null, ...x });
 const run = (seed: number, mode: ModeId, r: Rules | null, h = 1e9) => { const M = makeMap(seed, MODES.find((m) => m.id === mode)!.shapes[0]), S = newState(M, seed, mode, 1, r); while (S.winner === null && S.hour < h) step(S, M); return { S, M }; };
 
 describe('전쟁 세부 설정', () => {
@@ -65,16 +65,16 @@ describe('전쟁 세부 설정', () => {
     for (let i = 0; i < 50; i++) step(T, M);
   });
   test('화면 단추가 설정을 바꾼다', () => {
-    const c = cfg(), go = (v: string) => Object.assign(c, editRules(c, v, null) ?? {});
-    go('0.u.0.n:1'); expect(c.rules).toBe(null);
-    go('on'); go('0.u.0.n:1'); go('0.u.1.arm:1'); go('1.prod:-25'); go('days:2'); go('0.staff=2'); go('1.preset=art');
+    const c = cfg(), go = (v: string) => Object.assign(c, editRules(c, v) ?? {});
+    go('0.u.0.n:1'); go('0.u.0.n:-1'); expect(c.rules).toBe(null); // 되돌리면 기본값
+    go('0.u.0.n:1'); go('0.u.1.arm:1'); go('1.prod:-25'); go('days:2'); go('0.staff=2'); go('1.preset=art');
     expect(c.rules).toMatchObject({ days: 42, nations: [{ staff: 2, army: [{ n: 6 }, { arm: 5 }, { art: 3, n: 1 }] }, { prod: 75, army: fill(PRESETS[3], 8, 2) }] });
     go('0.del.2'); go('0.u.0.n:1');
     go('0.add'); go('0.u.2.n:3'); expect(c.rules!.nations[0].army.map((u) => u.n)).toEqual([7, 2, 4]); go('0.del.1'); expect(c.rules!.nations[0].army.map((u) => u.n)).toEqual([7, 4]);
     for (let i = 0; i < 30; i++) go('0.u.0.n:1'); expect(divCount('classic', c.rules, 0)).toBe(20);
     for (let i = 0; i < 9; i++) go('0.add'); expect(c.rules!.nations[0].army).toHaveLength(5);
     go('0.same'); expect(c.rules!.nations[1]).toEqual(c.rules!.nations[0]);
-    c.mode = 'tri'; settle(c, { mode: 'tri' }); expect(c.rules).toEqual(baseRules('tri')); expect(c.shape).toBe('tri');
+    c.mode = 'tri'; settle(c, { mode: 'tri' }); expect(c.rules).toBe(null); expect(c.shape).toBe('tri');
     go('off'); expect(c.rules).toBe(null);
   });
 });
@@ -92,9 +92,9 @@ describe('바로 전투 세부 설정', () => {
   }, 60000);
   test('역할을 바꿔도 정한 값은 남고, 전투 종류를 바꾸면 새로 시작한다', () => {
     const c = cfg({ tac: 'landing', attacker: 0 }), go = (v: string) => Object.assign(c, editQuick(c, v));
-    go('on'); go('1.tanks:1'); go('0.tickets:5'); go('time:30');
+    go('1.tanks:1'); go('0.tickets:5'); go('time:30');
     expect(c.qrules!.sides[1].tanks).toBe(baseQuick('landing', 0).sides[1].tanks + 1);
     c.attacker = 1; settle(c, { attacker: 1 }); expect(c.qrules!.sides[1].tanks).toBe(0); expect(c.qrules!.time).toBe(250);
-    c.tac = 'raid'; settle(c, { tac: 'raid' }); expect(c.qrules).toEqual(baseQuick('raid', 1));
+    c.tac = 'raid'; settle(c, { tac: 'raid' }); expect(c.qrules).toBe(null);
   });
 });

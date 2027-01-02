@@ -9,7 +9,7 @@ import { editWorld } from '../src/ui/worldEdit';
 import { settle } from '../src/ui/rulesEdit';
 import type { Cfg } from '../src/ui/session';
 
-const cfg = (x: Partial<Cfg> = {}): Cfg => { const c: Cfg = { kind: 'war', mode: 'custom', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, rules: null, qrules: null, world: null, ...x }; settle(c, { mode: c.mode }); return c; };
+const cfg = (x: Partial<Cfg> = {}): Cfg => { const c: Cfg = { kind: 'war', mode: 'custom', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: true, rules: null, qrules: null, world: null, ...x }; settle(c, { mode: c.mode }); return c; };
 const map = (c: Cfg) => makeMap(c.seed, c.shape, c.world);
 const go = (c: Cfg, v: string) => { const w = editWorld(c, map(c), v); if (typeof w !== 'string') { Object.assign(c, { world: w }); settle(c, { world: w }); return ''; } return w; };
 const sound = (w: World) => { const n = w.cap.length; w.cap.forEach((c, i) => expect(w.own[c]).toBe(i)); expect(new Set(w.own).size).toBe(n); expect(w.team).toHaveLength(n); expect(new Set(teamsOf(w)).size).toBeGreaterThan(1); };
@@ -51,7 +51,7 @@ describe('나라 구성', () => {
     const c = cfg(); c.rules = baseRules('custom', c.world); c.rules.nations[0].army[0].n = 9; c.rules.nations[0].prod = 200;
     go(c, 'n:1'); expect(c.rules.nations).toHaveLength(3); expect(c.rules.nations[0]).toMatchObject({ prod: 200 }); expect(divCount('custom', c.rules, 0, c.world)).toBe(c.rules.nations[0].army.reduce((a, u) => a + u.n, 0)); expect(c.rules.nations[0].army[0].n).toBe(9);
     Object.assign(c, { shape: 'wild' as ShapeId }); settle(c, { shape: 'wild' }); expect(c.world!.cap).toHaveLength(3); sound(c.world!);
-    Object.assign(c, { mode: 'classic' }); settle(c, { mode: 'classic' }); expect(c.world).toBe(null); expect(c.rules!.nations).toHaveLength(2);
+    Object.assign(c, { mode: 'classic' }); settle(c, { mode: 'classic' }); expect(c.world).toBe(null); expect(c.rules).toBe(null);
   });
   test('지도를 바꾸면 본래의 나라 수로 시작하고, 직접 늘린 나라 수는 남는다', () => {
     const c = cfg(), to = (shape: ShapeId) => { c.shape = shape; settle(c, { shape }); return c.world!.cap.length; };
