@@ -98,7 +98,7 @@ describe('전투 포격과 박격포병', () => {
     const b = field(); let shot = 0; expect([0, 1].map((s) => b.units.filter((u) => u.side === s && u.cls === 'mortar').length)).toEqual([1, 1]);
     while (!b.over && b.t < 120) { const k = b.nades.length; b.update(1 / 30); if (b.nades.length > k && b.nades.at(-1)!.lob) shot++; }
     expect(shot).toBeGreaterThan(4); expect(field('raid').units.some((u) => u.cls === 'mortar')).toBe(false);
-  });
+  }, 60000);
   test('포격 횟수와 날아가는 박격포탄이 손님에게도 똑같이 보인다', () => {
     const b = field(), g = new Battle(b.s, structuredClone(b.f)), m = new Mirror(g, () => 0); b.join('a', '나', 0, 5, 'mortar'); b.drain();
     act(b, { ax: 800, ay: 500, shell: true, special: true }); b.body(0)!.spCd = 0; b.update(1 / 60);

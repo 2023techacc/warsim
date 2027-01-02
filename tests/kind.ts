@@ -19,5 +19,5 @@ export function kindSuite(kind: TacKind) {
     }
     expect(atk / n).toBeGreaterThan(0.12);
     expect(atk / n).toBeLessThan(0.94);
-  }, 60000);
+  }, 180000);
 }

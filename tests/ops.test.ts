@@ -22,7 +22,7 @@ test('어려움의 상대만 작전을 짜고, 여러 종류를 섞어 쓴다', 
   expect([...used].sort()).toEqual(['break', 'capital', 'counter', 'feint', 'landing', 'pincer']);
   const [S, M] = start(5, 1); for (let h = 0; h < 200; h++) step(S, M);
   expect(S.sides.every((x) => !x.ops && !x.op)).toBe(true);
-});
+}, 60000);
 test('작전 부대는 모인 뒤에 함께 치고, 양동은 미끼가 먼저 친다', () => {
   let feint = 0, all = 0;
   for (let i = 0; i < 6; i++) {

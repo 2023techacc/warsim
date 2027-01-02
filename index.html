@@ -1050,7 +1050,7 @@ var LEVELS = [
 	{
 		id: 0,
 		name: "쉬움",
-		desc: "상대 봇이 늦게 쏘고 덜 맞히며, 작전도 굼뜹니다."
+		desc: "상대 봇이 늦게 쏘고 덜 맞히며, 숨거나 포격을 피하지 않습니다. 작전도 굼뜹니다."
 	},
 	{
 		id: 1,
@@ -1060,7 +1060,7 @@ var LEVELS = [
 	{
 		id: 2,
 		name: "어려움",
-		desc: "상대 봇이 빠르고 정확하게 쏩니다. 전쟁에서는 포위, 양동, 상륙 같은 작전을 짭니다."
+		desc: "상대 봇이 빠르고 정확하게 쏘고, 엄폐와 포격 회피를 잘합니다. 전쟁에서는 포위, 양동, 상륙 같은 작전을 짭니다."
 	}
 ];
 // src/sim/rules.ts
@@ -10741,8 +10741,87 @@ function route(g, ax, ay, bx, by) {
 	}
 	return out;
 }
+// src/tac/hide.ts
+/** 낮은 엄폐물이 총알을 막는 정도. 산울타리는 덜 막는다. */
+var stops = (kind) => kind === "hedge" ? .3 : .6;
+/** 숙인 채 (x, y)에 있을 때 (tx, ty)에서 오는 총알을 피할 확률. 낮은 담은 적과 나 사이에 있어야 쓸모가 있다. */
+function guard(f, x, y, tx, ty) {
+	let miss = .78;
+	if (f.trenches.some((t) => x > t.x && x < t.x + t.w && y > t.y && y < t.y + t.h)) miss = .3;
+	else if (f.craters.some((c) => Math.hypot(x - c.x, y - c.y) < c.r)) miss = .5;
+	const d = Math.hypot(tx - x, ty - y) || 1, n = Math.min(4, Math.floor(d / 9));
+	let wall = 0;
+	for (const q of f.walls) {
+		if (q.tall || q.x > x + 40 || q.x + q.w < x - 40 || q.y > y + 40 || q.y + q.h < y - 40) continue;
+		for (let i = 1; i <= n; i++) {
+			const px = x + (tx - x) / d * i * 9, py = y + (ty - y) / d * i * 9;
+			if (px > q.x - 1 && px < q.x + q.w + 1 && py > q.y - 1 && py < q.y + q.h + 1) {
+				wall = Math.max(wall, stops(q.kind));
+				break;
+			}
+		}
+	}
+	return 1 - miss * (1 - wall);
+}
+/** 전장에서 몸을 숨길 만한 자리 전부. 어느 쪽 적을 막아 주는지는 guard로 따진다. */
+function hidePoints(f) {
+	const out = [], G = 17;
+	for (const t of f.trenches) for (let y = t.y + 12; y < t.y + t.h; y += 30) out.push({
+		x: t.x + t.w / 2,
+		y
+	});
+	for (const c of f.craters) out.push({
+		x: c.x,
+		y: c.y
+	});
+	for (const q of f.walls) {
+		if (q.tall) continue;
+		const nx = Math.max(1, Math.round(q.w / 30)), ny = Math.max(1, Math.round(q.h / 30));
+		if (q.w >= 20) for (let i = 0; i < nx; i++) {
+			const x = q.x + q.w * (i + .5) / nx;
+			out.push({
+				x,
+				y: q.y - G
+			}, {
+				x,
+				y: q.y + q.h + G
+			});
+		}
+		if (q.h >= 20) for (let i = 0; i < ny; i++) {
+			const y = q.y + q.h * (i + .5) / ny;
+			out.push({
+				x: q.x - G,
+				y
+			}, {
+				x: q.x + q.w + G,
+				y
+			});
+		}
+	}
+	return out.filter((p) => p.x > 15 && p.y > 15 && p.x < f.w - 15 && p.y < f.h - 15 && !f.walls.some((q) => p.x > q.x - (q.tall ? 10 : 2) && p.x < q.x + q.w + (q.tall ? 10 : 2) && p.y > q.y - (q.tall ? 10 : 2) && p.y < q.y + q.h + (q.tall ? 10 : 2)) && !f.blobs.some((b) => Math.hypot(p.x - b.x, p.y - b.y) < b.r + 8));
+}
 // src/tac/sim.ts
 var SPEED = 92, UNIT_R = 9;
+/** 난이도별로 엄폐물을 찾아 뛰는 거리, 엄폐를 따지는 정도, 떨어지는 폭탄을 알아채는 확률과 걸리는 시간. 쉬움은 따지지 않는다. */
+var REACH = [
+	0,
+	90,
+	115
+], CARE = [
+	0,
+	200,
+	240
+], WARY = [
+	0,
+	.5,
+	.65
+], NOTICE = [
+	0,
+	.6,
+	.5
+];
+/** 공격하는 봇이 엄폐물로 뛰는 비율. 나머지는 계속 밀고 나간다. 모두 숨으면 공격이 지나치게 유리해진다. */
+var DUCK = .4;
 /** 박격포로 겨눈 자리. 너무 가깝거나 멀면 닿는 곳으로 옮긴다. */
 function lobAt(u, x, y) {
 	const d = Math.hypot(x - u.x, y - u.y) || 1, k = Math.max(LOB[0], Math.min(LOB[1], d)) / d;
@@ -10825,11 +10904,13 @@ var Battle = class {
 	breached = false;
 	trucks = [0, 0];
 	bleed = 5;
+	/** 봇이 숨을 수 있는 자리 */ hides = [];
 	constructor(s, field) {
 		this.s = s;
 		const K = s.kind;
 		this.rng = { rng: s.seed ^ 49734321 };
 		this.f = field ?? makeField(s);
+		if (s.sides.some((q) => q.bot)) this.hides = hidePoints(this.f);
 		this.g = makeGrid(this.f, 9);
 		this.tg = makeGrid(this.f, 32);
 		this.tickets = [s.sides[0].tickets, s.sides[1].tickets];
@@ -11006,7 +11087,9 @@ var Battle = class {
 			path: [],
 			repath: 0,
 			spot: -1,
-			flank: true
+			flank: true,
+			dash: -3,
+			flee: 0
 		};
 	}
 	/** 공격 쪽은 방금 뺏은 거점 뒤, 수비 쪽은 다음 거점 뒤에서 나온다. */
@@ -11315,7 +11398,7 @@ var Battle = class {
 				if (t < 0 || t >= best) continue;
 				if (!q.tall) {
 					b.skip.add(-1 - q.id);
-					if (b.gone < 48 || b.rocket || rand(this.rng) > (q.kind === "hedge" ? .3 : .6)) continue;
+					if (b.gone < 48 || b.rocket || rand(this.rng) > stops(q.kind)) continue;
 				}
 				best = t;
 				kind = 1;
@@ -11622,6 +11705,8 @@ var Battle = class {
 		u.repath -= dt;
 		u.hold -= dt;
 		u.pause -= dt;
+		u.dash -= dt;
+		u.flee -= dt;
 		if (u.think <= 0) {
 			u.think = .2 + rand(this.rng) * .08;
 			this.think(u, attacking, skill);
@@ -11642,7 +11727,7 @@ var Battle = class {
 				const err = 3.3 - skill * 1.3 + [
 					1,
 					0,
-					-.35
+					-.1
 				][lv] + (foe ? Math.hypot(foe.vx, foe.vy) / 260 + (foe.crouch ? .25 : 0) : -.8);
 				const a = want + (rand(this.rng) + rand(this.rng) - 1) * .11 * err;
 				if (this.shoot(u, a, err) && --u.burst <= 0) {
@@ -11650,13 +11735,13 @@ var Battle = class {
 					u.pause = range(this.rng, .8, 2) * (1.5 - skill * .6) * [
 						1.45,
 						1,
-						.88
+						1
 					][lv];
 				}
 			}
 		} else if (Math.hypot(u.vx, u.vy) > 15) u.a += ang(Math.atan2(u.vy, u.vx) - u.a) * Math.min(1, dt * 7);
 		let gx = 0, gy = 0, v = 0;
-		const halted = ok && u.hold > 0 || u.supp > .85;
+		const run = u.flee > 0 || u.dash > 0, halted = !run && (ok && u.hold > 0 || u.supp > .85);
 		const p = u.path[0];
 		if (p && !halted) {
 			const d = Math.hypot(p.x - u.x, p.y - u.y);
@@ -11664,7 +11749,7 @@ var Battle = class {
 			else {
 				gx = (p.x - u.x) / d;
 				gy = (p.y - u.y) / d;
-				v = SPEED * GUNS[u.cls].speed * (ok ? .95 : 1.2);
+				v = SPEED * GUNS[u.cls].speed * (run ? 1.5 : ok ? .95 : 1.2);
 			}
 			for (const b of this.f.blobs) {
 				const bx = u.x - b.x, by = u.y - b.y;
@@ -11682,6 +11767,7 @@ var Battle = class {
 		u.vy += (gy / L * v - u.vy) * Math.min(1, dt * 9);
 	}
 	think(u, attacking, skill) {
+		const lv = this.s.sides[u.side].bot;
 		let best = this.s.night ? 340 : 560, tgt = -1, tank = false;
 		if (u.cls === "at" && u.special > 0) for (const k of this.tanks) {
 			const d = Math.hypot(k.x - u.x, k.y - u.y);
@@ -11738,6 +11824,7 @@ var Battle = class {
 				u.spCd = 3.5;
 			}
 		}
+		if (lv && (this.dodge(u, lv) || tgt >= 0 && !tank && this.takeCover(u, this.units[tgt], attacking, lv))) return;
 		if (u.repath > 0) return;
 		u.repath = 1.1 + rand(this.rng) * .7;
 		const boss = this.humans.find((h) => !h.quit && h.rank >= 4 && h.side === u.side && this.units[h.unit].squad === u.squad);
@@ -11789,9 +11876,10 @@ var Battle = class {
 		}
 		if (!at || rush && rand(this.rng) < .4) {
 			let bs = -1, bd = 1e9;
+			const foe = this.threat(u);
 			z.spots.forEach((p, i) => {
 				const inz = Math.hypot(p.x - z.x, p.y - z.y) < z.r;
-				const s = Math.hypot(p.x - u.x, p.y - u.y) + rand(this.rng) * 160 + (rush && !inz ? 260 : 0);
+				const s = Math.hypot(p.x - u.x, p.y - u.y) + rand(this.rng) * 160 + (rush && !inz ? 260 : 0) - (lv ? guard(this.f, p.x, p.y, foe.x, foe.y) * CARE[lv] : 0);
 				if (s < bd && !mate(i)) {
 					bd = s;
 					bs = i;
@@ -11801,6 +11889,108 @@ var Battle = class {
 		}
 		const s = u.spot >= 0 ? z.spots[u.spot % 1e3] : z;
 		u.path = route(this.g, u.x, u.y, s.x, s.y);
+	}
+	/** 가장 가까운 적. 없으면 적이 올 쪽 */
+	threat(u) {
+		let best = {
+			x: u.side === 0 ? this.f.w : 0,
+			y: u.y
+		}, bd = 1e9;
+		for (const e of this.units) if (e.alive && e.side !== u.side) {
+			const d = Math.hypot(e.x - u.x, e.y - u.y);
+			if (d < bd) {
+				bd = d;
+				best = e;
+			}
+		}
+		return best;
+	}
+	/** 맨몸으로 적과 마주쳤으면 가까운 엄폐물로 뛰어가 쏜다. 이미 잘 숨었으면 그대로 싸운다. */
+	takeCover(u, e, attacking, lv) {
+		if (u.dash > 0) {
+			if (u.path.length) return true;
+			u.dash = 0;
+			u.hold = attacking ? range(this.rng, 1.6, 3) : 4;
+			u.repath = Math.max(u.repath, u.hold);
+			return false;
+		}
+		if (u.dash > -3 || this.s.kind === "ambush" && !attacking) return false;
+		const now = guard(this.f, u.x, u.y, e.x, e.y), z = this.cur, goal = attacking && this.s.kind !== "control";
+		if (now > .45) return false;
+		if (goal && rand(this.rng) > DUCK) {
+			u.dash = 0;
+			return false;
+		}
+		let best = null, bs = now + .12;
+		for (const p of this.hides) {
+			const d = Math.hypot(p.x - u.x, p.y - u.y);
+			if (d > REACH[lv]) continue;
+			const back = goal ? Math.max(0, Math.hypot(p.x - z.x, p.y - z.y) - Math.hypot(u.x - z.x, u.y - z.y)) : 0;
+			const s = guard(this.f, p.x, p.y, e.x, e.y) - d / 450 - back / 250;
+			if (s > bs && this.sees(p.x, p.y, e.x, e.y) && !this.units.some((o) => o !== u && o.alive && Math.hypot(o.x - p.x, o.y - p.y) < 20)) {
+				bs = s;
+				best = p;
+			}
+		}
+		u.dash = 0;
+		if (!best) return false;
+		u.path = route(this.g, u.x, u.y, best.x, best.y);
+		u.spot = -1;
+		u.dash = Math.hypot(best.x - u.x, best.y - u.y) / 90 + .5;
+		u.repath = u.dash + 1;
+		return true;
+	}
+	/** 떨어질 포탄과 수류탄을 알아채면 그 자리를 벗어난다. 포격은 참호 안에서 버티는 편이 낫다. */
+	dodge(u, lv) {
+		const aware = (x, y) => (u.id * 37 + Math.round(x) * 13 + Math.round(y) * 7) % 100 / 100 < WARY[lv];
+		const flee = (x, y, r) => {
+			const d = Math.hypot(u.x - x, u.y - y);
+			if (d > r + 30 || !aware(x, y)) return false;
+			if (d > r) {
+				const p = u.path[0];
+				if (!p || (p.x - u.x) * (x - u.x) + (p.y - u.y) * (y - u.y) <= 0) return false;
+				u.path = [];
+				u.repath = .4;
+				u.dash = Math.min(u.dash, 0);
+				return true;
+			}
+			if (u.flee > 0 && u.path.length) return true;
+			const a = d > 1 ? Math.atan2(u.y - y, u.x - x) : u.side ? 0 : Math.PI;
+			for (const k of [
+				0,
+				.5,
+				-.5,
+				1,
+				-1,
+				1.5,
+				-1.5
+			]) {
+				const gx = x + Math.cos(a + k) * (r + 14), gy = y + Math.sin(a + k) * (r + 14);
+				if (gx < 15 || gy < 15 || gx > this.f.w - 15 || gy > this.f.h - 15 || !gridClear(this.g, u.x, u.y, gx, gy)) continue;
+				u.path = [{
+					x: gx,
+					y: gy
+				}];
+				u.flee = 1;
+				u.repath = 1;
+				u.spot = -1;
+				u.dash = 0;
+				return true;
+			}
+			return false;
+		};
+		for (const s of this.incoming) {
+			if (s.side === u.side || s.n === (s.gun ? 4 : 7) && s.t > (s.gun ? 2.4 : 3.2) - NOTICE[lv]) continue;
+			if (s.gun && this.cover(u) >= .5 && Math.hypot(s.x - u.x, s.y - u.y) < 110) {
+				u.path = [];
+				u.repath = .4;
+				u.hold = Math.max(u.hold, .4);
+				return true;
+			}
+			if (flee(s.x, s.y, s.gun ? 105 : 145)) return true;
+		}
+		for (const n of this.nades) if (n.side !== u.side && n.t > NOTICE[lv] && flee(n.tx, n.ty, n.lob ? 66 : 74)) return true;
+		return false;
 	}
 	/** 박격포 봇: 아군 누구든 겨누고 있는 적이면 벽 너머라도 쏜다. 적이 몰린 곳을 먼저 친다. */
 	lob(u, attacking, skill) {

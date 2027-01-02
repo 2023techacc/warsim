@@ -52,7 +52,7 @@ export interface Unit {
   hp: number; alive: boolean; respawn: number; mag: number; reload: number; cd: number; special: number; spCd: number; /** 박격포탄 보충까지 모은 시간 */ supply: number;
   supp: number; crouch: boolean; heat: number; lastHurt: number; lastShot: number; /** 편마다 언제까지 보이는지 */ seen: [number, number]; step: number;
   target: number; tTank: boolean; react: number; burst: number; pause: number; hold: number; think: number;
-  path: Pos[]; repath: number; spot: number; flank: boolean; /** 훈련용 허수아비 */ still?: boolean;
+  path: Pos[]; repath: number; spot: number; flank: boolean; /** 가까운 엄폐물로 뛰는 중, 폭발을 피해 달아나는 중인 남은 시간 */ dash: number; flee: number; /** 훈련용 허수아비 */ still?: boolean;
 }
 export interface Tank { id: number; side: TSide; truck: boolean; out: boolean; x: number; y: number; a: number; ta: number; hp: number; cd: number; mg: number; target: number; think: number; path: Pos[]; repath: number; seen: [number, number]; still?: boolean }
 export interface Bullet { x: number; y: number; vx: number; vy: number; side: TSide; by: number; dmg: number; left: number; gone: number; skip: Set<number>; rocket: boolean }
