@@ -113,3 +113,31 @@ test('혼자 남은 방장이 전장을 떠나면 전투가 끝나고, 손님이
   expect(h.b).toBe(null);
   expect(gu.battleOver).toHaveBeenCalledTimes(1);
 });
+test('세부 설정은 방장만 짜다가, 각자 짜기를 켜면 자기 나라만 고친다', async () => {
+  const { h, g, gu } = await room(), army = (s: S, i: number) => s.cfg.rules?.nations[i].prod ?? 100;
+  h.setCfg({ custom: true, mode: 'tri' }); h.pick({ side: 0, role: 'S', idx: 0 }); g.pick({ side: 1, role: 'S', idx: 0 });
+  g.rule('rule', '1.prod:25'); expect(h.cfg.rules).toBe(null); // 아직은 방장만
+  h.rule('rule', '1.prod:25'); expect(army(g, 1)).toBe(125); h.rule('rule', 'off');
+  h.setCfg({ share: true });
+  g.rule('rule', '1.prod:25'); g.rule('rule', '1.s.3.lv=3'); g.rule('rule', '1.p.0.preset=fire');
+  expect(h.cfg.rules!.nations[1]).toMatchObject({ prod: 125, seats: { 3: { lv: 3 } } }); expect(g.cfg).toEqual(h.cfg); expect(gu.dirty).toHaveBeenCalled();
+  // 남의 나라, 빈 나라, 공통 규칙, 한꺼번에 바꾸는 단추와 깨진 값은 통하지 않는다.
+  const was = JSON.stringify(h.cfg);
+  for (const v of ['0.prod:25', '2.prod:25', 'days:2', 'raids=0', '1.same', 'off', 'tab=2', 'sec=plat', '1.prod:x', '1.__proto__:1', '9.prod:1', '', '1', '1.', 'x'.repeat(5000)]) g.rule('rule', v);
+  expect(JSON.stringify(h.cfg)).toBe(was);
+  h.rule('rule', '1.prod:25'); h.rule('rule', '1.same'); expect(JSON.stringify(h.cfg)).toBe(was); // 방장도 손님 나라는 못 고친다
+  h.rule('rule', '0.prod:-25'); h.rule('rule', '2.prod:50'); h.rule('rule', 'days:2'); expect([army(g, 0), army(g, 1), army(g, 2), g.cfg.rules!.days]).toEqual([75, 125, 150, 47]);
+  // 자리를 옮기면 고칠 수 있는 나라도 바뀐다.
+  g.pick({ side: 2, role: 'S', idx: 0 }); g.rule('rule', '1.prod:25'); g.rule('rule', '2.base'); expect([army(h, 1), army(h, 2)]).toEqual([125, 100]);
+  g.pick({ side: 1, role: 'D', idx: 5 }); g.rule('rule', '1.u.0.n:-1'); expect(h.people[1].pick.idx).toBeLessThan(5); // 없어진 사단에 앉아 있지 않다
+  h.startWar(); expect(g.S!.rules).toEqual(h.cfg.rules);
+  const started = JSON.stringify(h.cfg); g.rule('rule', '1.prod:25'); expect(JSON.stringify(h.cfg)).toBe(started);
+});
+test('바로 전투도 각자 자기 편을 짠다', async () => {
+  const { h, g } = await room();
+  h.setCfg({ kind: 'quick', custom: true, share: true }); g.pick({ side: 1, role: 'soldier', idx: 0 });
+  g.rule('qrule', '1.p.preset=at'); g.rule('qrule', '0.tickets:5'); g.rule('qrule', 'time:30'); h.rule('qrule', '0.tickets:5'); h.rule('qrule', '1.tickets:5');
+  expect(g.cfg.qrules).toEqual(h.cfg.qrules); expect(h.cfg.qrules!.sides[1].plat?.squads[0].men).toEqual([3, 1, 2, 0]);
+  expect(h.cfg.qrules!.sides[0].tickets - h.cfg.qrules!.sides[1].tickets).toBe(5); expect(h.cfg.qrules!.time).toBe(200);
+  h.setCfg({ custom: false }); expect([h.cfg.share, h.cfg.qrules]).toEqual([false, null]);
+});

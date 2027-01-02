@@ -18,7 +18,13 @@ const pickOne = (set: string, label: string, names: string[], cur: number, key: 
 /** 난이도 고르기. 첫 단추는 윗단계를 그대로 따른다. */
 const lvPick = (set: string, label: string, cur: number, key: string, up: string) => `<div class="lv"><span>${label}</span>${btns(set, [[`${key}=-1`, up, cur < 0], ...LEVELS.map((l): [string, string, boolean] => [`${key}=${l.id}`, l.name, cur === l.id])])}</div>`;
 const choose = (label: string, key: string, xs: string[], cur: number) => `<label>${label}<select data-set="rule">${xs.map((n, i) => `<option value="${key}=${i}"${i === cur ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
-const wrap = (on: boolean, set: string, body: string) => `<fieldset class="rules"><legend>세부 설정</legend>${body}<button type="button" data-set="${set}" data-v="off"${on ? '' : ' disabled'}>모두 기본값으로</button></fieldset>`;
+/** 고칠 수 있는 나라와 공통 규칙까지 고칠 수 있는지. share면 남의 나라까지 바꾸는 단추를 뺀다. */
+export interface Who { can: number[]; host: boolean; share: boolean }
+const wrap = (who: Who, on: boolean, set: string, body: string, i: number, name: string, same: string) => `<fieldset class="rules"><legend>${who.host ? '세부 설정' : '우리 나라 세부 설정'}</legend>${body}
+  ${who.share ? '' : same}<button type="button" data-set="${set}" data-v="${i}.base"${on ? '' : ' disabled'}>${josa(name, '을')} 기본값으로</button>${who.share ? '' : `<button type="button" data-set="${set}" data-v="off"${on ? '' : ' disabled'}>모두 기본값으로</button>`}</fieldset>`;
+/** 보고 있던 나라를 고칠 수 없으면 고칠 수 있는 첫 나라를 보여 준다. */
+const shown = (who: Who) => (who.can.includes(view.tab) ? view.tab : who.can[0]);
+const nats = (who: Who, names: string[], i: number) => `<div class="chips fit nat">${who.can.map((q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${names[q]}</button>`).join('')}</div>`;
 
 /** 소대 편집. 전쟁의 사단과 바로 전투가 함께 쓴다. */
 function platoon(set: string, key: string, plat: PlatoonRules | undefined, up: string): string {
@@ -35,9 +41,10 @@ const TRAIT = [['aggr', '공격성', '높으면 무리해서라도 칩니다.'],
 const POWER = [['atk', '공격력', 25], ['def', '방어력', 25], ['speed', '이동 속도', 25], ['heal', '조직력 회복', 25], ['org', '시작 조직력', 10], ['fill', '시작 병력과 장비', 10], ['dig', '시작 참호', 10], ['hp', '전투 병사 체력', 25], ['wait', '전투 재투입 시간', 25]] as const;
 const divNames = (n: NationRules) => divKinds(n).map((k, i) => `제${i + 1}${{ inf: '', armor: '기갑', art: '포병' }[k]}사단`);
 
-export function rulesForm(c: Cfg): string {
+export function rulesForm(c: Cfg, who: Who): string {
+  if (!who.can.length) return '';
   const R = rulesOf(c), m = modeWith(c.mode, c.world);
-  const i = view.tab < R.nations.length ? view.tab : 0, n = R.nations[i], total = armyCount(n), full = total >= DIV_MAX, names = divNames(n);
+  const i = shown(who), n = R.nations[i], total = armyCount(n), full = total >= DIV_MAX, names = divNames(n);
   const unit = (t: Unit, k: number) => {
     const s = tplStats(t), key = `${i}.u.${k}`;
     return `<div class="tpl"><h4>편제 ${k + 1}: ${KIND_NAME[kindOfTpl(t)]}${n.army.length > 1 ? `<button type="button" data-set="rule" data-v="${i}.del.${k}"${total - t.n < 1 ? ' disabled' : ''}>없애기</button>` : ''}</h4>
@@ -69,25 +76,24 @@ export function rulesForm(c: Cfg): string {
       <button type="button" data-set="rule" data-v="${i}.pall.${at}">모든 사단의 소대를 이렇게</button>`;
   };
   const sec = ({ army, nation, seat, plat } as Record<string, () => string>)[view.sec] ?? army;
-  return wrap(!!c.rules, 'rule', `${step('rule', '전쟁 기간', `${R.days}일`, 'days', 2, R.days <= 2, R.days >= 120)}
-    ${pickOne('rule', '습격과 매복', RAIDS, R.raids, 'raids')}${pct('rule', '지도 포격 세기', R.shell, 'shell', 25, ALL_RANGE.shell)}${pct('rule', '전투 예비대', R.men, 'men', 25, ALL_RANGE.men)}${pct('rule', '전투 제한 시간', R.time, 'time', 25, ALL_RANGE.time)}
-    <div class="chips fit nat">${m.nations.map((x, q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${x.short}</button>`).join('')}</div>
+  return wrap(who, !!c.rules, 'rule', `${!who.host ? '' : `${step('rule', '전쟁 기간', `${R.days}일`, 'days', 2, R.days <= 2, R.days >= 120)}
+    ${pickOne('rule', '습격과 매복', RAIDS, R.raids, 'raids')}${pct('rule', '지도 포격 세기', R.shell, 'shell', 25, ALL_RANGE.shell)}${pct('rule', '전투 예비대', R.men, 'men', 25, ALL_RANGE.men)}${pct('rule', '전투 제한 시간', R.time, 'time', 25, ALL_RANGE.time)}`}
+    ${nats(who, m.nations.map((x) => x.short), i)}
     <div class="secs">${[['army', '편제'], ['nation', '나라'], ['seat', '지휘관'], ['plat', '소대']].map(([k, x]) => `<button type="button" data-set="rule" data-v="sec=${k}" ${press(view.sec === k)}>${x}</button>`).join('')}</div>
-    ${sec()}
-    <button type="button" data-set="rule" data-v="${i}.same">모든 나라를 ${josa(m.nations[i].short, '과')} 똑같이</button>`);
+    ${sec()}`, i, m.nations[i].short, `<button type="button" data-set="rule" data-v="${i}.same">모든 나라를 ${josa(m.nations[i].short, '과')} 똑같이</button>`);
 }
-export function quickRulesForm(c: Cfg): string {
-  const R = quickOf(c), i = Math.min(1, view.tab), s = R.sides[i];
-  return wrap(!!c.qrules, 'qrule', `${step('qrule', '제한 시간', `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ''}`, 'time', 30, R.time <= 60, R.time >= 900)}
-    ${pct('qrule', '참호', R.trench, 'trench', 10, [0, 100])}${pickOne('qrule', '시간대', ['낮', '밤'], Number(R.night), 'night')}
-    <div class="chips fit nat">${SIDES.map((x, q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${x}</button>`).join('')}</div>
+export function quickRulesForm(c: Cfg, who: Who): string {
+  if (!who.can.length) return '';
+  const R = quickOf(c), i = shown(who), s = R.sides[i];
+  return wrap(who, !!c.qrules, 'qrule', `${!who.host ? '' : `${step('qrule', '제한 시간', `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ''}`, 'time', 30, R.time <= 60, R.time >= 900)}
+    ${pct('qrule', '참호', R.trench, 'trench', 10, [0, 100])}${pickOne('qrule', '시간대', ['낮', '밤'], Number(R.night), 'night')}`}
+    ${nats(who, SIDES, i)}
     ${lvPick('qrule', '이 편 봇의 난이도', s.bot, `${i}.bot`, '위 설정 따름')}
     ${step('qrule', '예비대', `${s.tickets}명`, `${i}.tickets`, 5, s.tickets <= 0, s.tickets >= 300)}
     ${tankOk(c.tac, c.attacker, i) ? step('qrule', '전차', s.tanks, `${i}.tanks`, 1, s.tanks <= 0, s.tanks >= 6) : ''}${step('qrule', '포격', s.shells, `${i}.shells`, 1, s.shells <= 0, s.shells >= 9)}${step('qrule', '폭격', s.strikes, `${i}.strikes`, 1, s.strikes <= 0, s.strikes >= 9)}
     ${pickOne('qrule', '봇 병사', QSKILL, s.skill, `${i}.skill`)}${pct('qrule', '병사 체력', s.hp, `${i}.hp`, 25, PCT_RANGE.hp)}${pct('qrule', '재투입 시간', s.wait, `${i}.wait`, 25, PCT_RANGE.wait)}
     ${c.tac === 'raid' || c.tac === 'ambush' ? '<p class="note">습격과 매복에는 앞의 분대 둘만 나가고, 공격 쪽은 분대마다 다섯 명까지입니다.</p>' : ''}
-    ${platoon('qrule', `${i}.p`, s.plat, '이 편 따름')}
-    <button type="button" data-set="qrule" data-v="${i}.same">양쪽을 똑같이</button>`);
+    ${platoon('qrule', `${i}.p`, s.plat, '이 편 따름')}`, i, SIDES[i], `<button type="button" data-set="qrule" data-v="${i}.same">양쪽을 똑같이</button>`);
 }
 const tplText = (t: Tpl) => `보병 ${t.inf} 전차 ${t.arm} 포병 ${t.art}`;
 const lvName = (x: number) => LEVELS[x]?.name ?? '';

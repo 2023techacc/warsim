@@ -10,7 +10,7 @@ import type { TacKind, TSide } from '../src/tac/types';
 import { editQuick, editRules, settle } from '../src/ui/rulesEdit';
 import type { Cfg } from '../src/ui/session';
 
-const cfg = (x: Partial<Cfg> = {}): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: true, rules: null, qrules: null, world: null, ...x });
+const cfg = (x: Partial<Cfg> = {}): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: 4, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: true, share: false, rules: null, qrules: null, world: null, ...x });
 const run = (seed: number, mode: ModeId, r: Rules | null, h = 1e9) => { const M = makeMap(seed, MODES.find((m) => m.id === mode)!.shapes[0]), S = newState(M, seed, mode, 1, r); while (S.winner === null && S.hour < h) step(S, M); return { S, M }; };
 
 describe('전쟁 세부 설정', () => {

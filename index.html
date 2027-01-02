@@ -13321,6 +13321,22 @@ var newSeat = () => ({
 	loyal: -1,
 	skill: -1
 });
+/** 화면만 바꾸는 단추. 남에게 보내지 않는다. */
+var onlyView = (v) => /^(tab|sec|seat|plat)=/.test(v);
+/** 이 사람이 i번 나라를 고칠 수 있는지. 각자 짜기에서는 그 나라에 앉은 사람이 고치고, 빈 나라는 방장이 맡는다. */
+function mayNation(c, people, id, i) {
+	const me = people.find((p) => p.id === id);
+	if (!me || !c.custom) return false;
+	if (!c.share) return me.host;
+	return people.some((p) => p.pick.side === i) ? me.pick.side === i : me.host;
+}
+/** 이 사람이 이 단추를 눌러도 되는지 */
+function mayEdit(c, people, id, v) {
+	const m = /^(\d)\.(\w+)/.exec(v), host = !!people.find((p) => p.id === id)?.host;
+	if (onlyView(v) || /:(?!-?\d+$)/.test(v)) return false;
+	if (m ? m[2] === "same" : v === "off") return c.custom && host && !c.share;
+	return m ? mayNation(c, people, id, Number(m[1])) : c.custom && host;
+}
 /** 소대 하나를 고친다. path는 lv, preset, add, del.0, q.0.lv, q.0.job, q.0.men.2 가운데 하나 */
 function editPlatoon(old, path, rel, arg) {
 	const p = structuredClone(old ?? stdPlatoon()), by = Number(arg), [k, i, f, c] = path, q = p.squads[Number(i)];
@@ -13369,7 +13385,8 @@ function editRules(c, v) {
 	else {
 		const n = R.nations[Number(i)], t = n?.army[Number(u)];
 		if (!n) return null;
-		if (k === "same") R.nations = R.nations.map(() => structuredClone(n));
+		if (k === "base") R.nations[Number(i)] = baseRules(c.mode, c.world).nations[Number(i)];
+		else if (k === "same") R.nations = R.nations.map(() => structuredClone(n));
 		else if (k === "preset") n.army = preset(n.army, PRESETS.find((p) => p.id === arg) ?? PRESETS[0]);
 		else if (k === "add") {
 			if (n.army.length < 5) n.army.push({
@@ -13411,6 +13428,7 @@ function editQuick(c, v) {
 	if (path === "time" || path === "trench") R[path] += by;
 	else if (path === "night") R.night = by === 1;
 	else if (s && k === "p") s.plat = editPlatoon(s.plat, rest, rel, arg);
+	else if (s && k === "base") R.sides[Number(i)] = baseQuick(c.tac, c.attacker).sides[Number(i)];
 	else if (s && k === "same") R.sides = [structuredClone(s), structuredClone(s)];
 	else if (s && k === "bot") s.bot = by;
 	else if (s && k === "skill") s.skill = by;
@@ -13420,6 +13438,7 @@ function editQuick(c, v) {
 /** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. 세부 설정은 커스텀에서만 쓴다. */
 function settle(c, change) {
 	if (!c.custom) {
+		c.share = false;
 		c.rules = c.qrules = null;
 		if (c.mode === "custom") {
 			c.mode = "classic";
@@ -14210,6 +14229,7 @@ var newCfg = () => ({
 	level: 1,
 	ally: 1,
 	custom: false,
+	share: false,
 	rules: null,
 	qrules: null,
 	world: null
@@ -14267,6 +14287,7 @@ var Session = class {
 	mirror = null;
 	watch = /* @__PURE__ */ new Set();
 	opened = false;
+	/** 손님이 대기실 화면을 이미 띄웠는지. 소식마다 새로 만들면 보던 자리를 잃는다. */ met = false;
 	/** 훈련 중이면 진행을 맡는 쪽 */ drill = null;
 	lesson = null;
 	/** 여럿이 할 때 시작 전에 병과를 고를 시간 */ wait = 0;
@@ -14436,6 +14457,7 @@ var Session = class {
 				this.castRoom();
 				this.ui.dirty();
 			}
+			if (m.k === "rule" && typeof m.v === "string" && m.v.length < 40) this.edit(id, m.set === "qrule" ? "qrule" : "rule", m.v);
 			if (m.k === "act" && m.a && typeof m.a === "object") {
 				const r = this.remote(id, m.a);
 				if (r.msg) l.send({
@@ -14490,6 +14512,20 @@ var Session = class {
 		else this.ui.toast("이미 다른 사람이 고른 자리입니다.");
 		this.castRoom();
 		this.ui.dirty();
+	}
+	/** 세부 설정 단추 하나. 손님 것은 방장이 권한을 보고 처리한다. */
+	rule(set, v) {
+		if (this.up) this.up.send({
+			k: "rule",
+			set,
+			v
+		});
+		else this.edit(this.me, set, v);
+	}
+	edit(id, set, v) {
+		if (this.started || !mayEdit(this.cfg, this.people, id, v)) return;
+		const r = set === "rule" ? editRules(this.cfg, v) : editQuick(this.cfg, v);
+		if (r) this.setCfg(r);
 	}
 	setCfg(c) {
 		Object.assign(this.cfg, c);
@@ -14569,8 +14605,9 @@ var Session = class {
 					this.S = null;
 					this.M = null;
 					if (!this.b) this.ui.lobby();
-				} else if (!was && !this.S && !this.b) this.ui.lobby();
+				} else if (!this.met) this.ui.lobby();
 				else this.ui.dirty();
+				this.met = true;
 				break;
 			}
 			case "war": {
@@ -15583,15 +15620,15 @@ var cx = {
 	view: null,
 	game: null
 };
-var shown = /* @__PURE__ */ new Map();
+var shown$1 = /* @__PURE__ */ new Map();
 /** 내용이 바뀐 곳만 다시 그려서 누르던 버튼이 사라지지 않게 한다. */
 function put(q, html) {
 	const el = app.querySelector(q);
-	if (!el || shown.get(el) === html) return;
-	shown.set(el, html);
+	if (!el || shown$1.get(el) === html) return;
+	shown$1.set(el, html);
 	el.innerHTML = html;
 }
-var fresh = () => shown.clear();
+var fresh = () => shown$1.clear();
 /** 입력 중인 칸은 다시 그리지 않는다. */
 var typing = () => {
 	const a = document.activeElement;
@@ -15775,7 +15812,11 @@ var lvPick = (set, label, cur, key, up) => `<div class="lv"><span>${label}</span
 	cur === l.id
 ])])}</div>`;
 var choose = (label, key, xs, cur) => `<label>${label}<select data-set="rule">${xs.map((n, i) => `<option value="${key}=${i}"${i === cur ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
-var wrap = (on, set, body) => `<fieldset class="rules"><legend>세부 설정</legend>${body}<button type="button" data-set="${set}" data-v="off"${on ? "" : " disabled"}>모두 기본값으로</button></fieldset>`;
+var wrap = (who, on, set, body, i, name, same) => `<fieldset class="rules"><legend>${who.host ? "세부 설정" : "우리 나라 세부 설정"}</legend>${body}
+  ${who.share ? "" : same}<button type="button" data-set="${set}" data-v="${i}.base"${on ? "" : " disabled"}>${josa(name, "을")} 기본값으로</button>${who.share ? "" : `<button type="button" data-set="${set}" data-v="off"${on ? "" : " disabled"}>모두 기본값으로</button>`}</fieldset>`;
+/** 보고 있던 나라를 고칠 수 없으면 고칠 수 있는 첫 나라를 보여 준다. */
+var shown = (who) => who.can.includes(view.tab) ? view.tab : who.can[0];
+var nats = (who, names, i) => `<div class="chips fit nat">${who.can.map((q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${names[q]}</button>`).join("")}</div>`;
 /** 소대 편집. 전쟁의 사단과 바로 전투가 함께 쓴다. */
 function platoon(set, key, plat, up) {
 	const p = plat ?? stdPlatoon(), now = JSON.stringify(p.squads.map((q) => [q.men, q.job]));
@@ -15863,9 +15904,10 @@ var divNames = (n) => divKinds(n).map((k, i) => `제${i + 1}${{
 	armor: "기갑",
 	art: "포병"
 }[k]}사단`);
-function rulesForm(c) {
+function rulesForm(c, who) {
+	if (!who.can.length) return "";
 	const R = rulesOf(c), m = modeWith(c.mode, c.world);
-	const i = view.tab < R.nations.length ? view.tab : 0, n = R.nations[i], total = armyCount(n), full = total >= 20, names = divNames(n);
+	const i = shown(who), n = R.nations[i], total = armyCount(n), full = total >= 20, names = divNames(n);
 	const unit = (t, k) => {
 		const s = tplStats(t), key = `${i}.u.${k}`;
 		return `<div class="tpl"><h4>편제 ${k + 1}: ${KIND_NAME[kindOfTpl(t)]}${n.army.length > 1 ? `<button type="button" data-set="rule" data-v="${i}.del.${k}"${total - t.n < 1 ? " disabled" : ""}>없애기</button>` : ""}</h4>
@@ -15911,30 +15953,29 @@ function rulesForm(c) {
 		seat,
 		plat
 	}[view.sec] ?? army;
-	return wrap(!!c.rules, "rule", `${step("rule", "전쟁 기간", `${R.days}일`, "days", 2, R.days <= 2, R.days >= 120)}
-    ${pickOne("rule", "습격과 매복", RAIDS, R.raids, "raids")}${pct("rule", "지도 포격 세기", R.shell, "shell", 25, ALL_RANGE.shell)}${pct("rule", "전투 예비대", R.men, "men", 25, ALL_RANGE.men)}${pct("rule", "전투 제한 시간", R.time, "time", 25, ALL_RANGE.time)}
-    <div class="chips fit nat">${m.nations.map((x, q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${x.short}</button>`).join("")}</div>
+	return wrap(who, !!c.rules, "rule", `${!who.host ? "" : `${step("rule", "전쟁 기간", `${R.days}일`, "days", 2, R.days <= 2, R.days >= 120)}
+    ${pickOne("rule", "습격과 매복", RAIDS, R.raids, "raids")}${pct("rule", "지도 포격 세기", R.shell, "shell", 25, ALL_RANGE.shell)}${pct("rule", "전투 예비대", R.men, "men", 25, ALL_RANGE.men)}${pct("rule", "전투 제한 시간", R.time, "time", 25, ALL_RANGE.time)}`}
+    ${nats(who, m.nations.map((x) => x.short), i)}
     <div class="secs">${[
 		["army", "편제"],
 		["nation", "나라"],
 		["seat", "지휘관"],
 		["plat", "소대"]
 	].map(([k, x]) => `<button type="button" data-set="rule" data-v="sec=${k}" ${press(view.sec === k)}>${x}</button>`).join("")}</div>
-    ${sec()}
-    <button type="button" data-set="rule" data-v="${i}.same">모든 나라를 ${josa(m.nations[i].short, "과")} 똑같이</button>`);
+    ${sec()}`, i, m.nations[i].short, `<button type="button" data-set="rule" data-v="${i}.same">모든 나라를 ${josa(m.nations[i].short, "과")} 똑같이</button>`);
 }
-function quickRulesForm(c) {
-	const R = quickOf(c), i = Math.min(1, view.tab), s = R.sides[i];
-	return wrap(!!c.qrules, "qrule", `${step("qrule", "제한 시간", `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ""}`, "time", 30, R.time <= 60, R.time >= 900)}
-    ${pct("qrule", "참호", R.trench, "trench", 10, [0, 100])}${pickOne("qrule", "시간대", ["낮", "밤"], Number(R.night), "night")}
-    <div class="chips fit nat">${SIDES.map((x, q) => `<button type="button" class="n${q}" data-set="rule" data-v="tab=${q}" ${press(q === i)}>${x}</button>`).join("")}</div>
+function quickRulesForm(c, who) {
+	if (!who.can.length) return "";
+	const R = quickOf(c), i = shown(who), s = R.sides[i];
+	return wrap(who, !!c.qrules, "qrule", `${!who.host ? "" : `${step("qrule", "제한 시간", `${Math.floor(R.time / 60)}분${R.time % 60 ? ` ${R.time % 60}초` : ""}`, "time", 30, R.time <= 60, R.time >= 900)}
+    ${pct("qrule", "참호", R.trench, "trench", 10, [0, 100])}${pickOne("qrule", "시간대", ["낮", "밤"], Number(R.night), "night")}`}
+    ${nats(who, SIDES, i)}
     ${lvPick("qrule", "이 편 봇의 난이도", s.bot, `${i}.bot`, "위 설정 따름")}
     ${step("qrule", "예비대", `${s.tickets}명`, `${i}.tickets`, 5, s.tickets <= 0, s.tickets >= 300)}
     ${tankOk(c.tac, c.attacker, i) ? step("qrule", "전차", s.tanks, `${i}.tanks`, 1, s.tanks <= 0, s.tanks >= 6) : ""}${step("qrule", "포격", s.shells, `${i}.shells`, 1, s.shells <= 0, s.shells >= 9)}${step("qrule", "폭격", s.strikes, `${i}.strikes`, 1, s.strikes <= 0, s.strikes >= 9)}
     ${pickOne("qrule", "봇 병사", QSKILL, s.skill, `${i}.skill`)}${pct("qrule", "병사 체력", s.hp, `${i}.hp`, 25, PCT_RANGE.hp)}${pct("qrule", "재투입 시간", s.wait, `${i}.wait`, 25, PCT_RANGE.wait)}
     ${c.tac === "raid" || c.tac === "ambush" ? "<p class=\"note\">습격과 매복에는 앞의 분대 둘만 나가고, 공격 쪽은 분대마다 다섯 명까지입니다.</p>" : ""}
-    ${platoon("qrule", `${i}.p`, s.plat, "이 편 따름")}
-    <button type="button" data-set="qrule" data-v="${i}.same">양쪽을 똑같이</button>`);
+    ${platoon("qrule", `${i}.p`, s.plat, "이 편 따름")}`, i, SIDES[i], `<button type="button" data-set="qrule" data-v="${i}.same">양쪽을 똑같이</button>`);
 }
 var tplText = (t) => `보병 ${t.inf} 전차 ${t.arm} 포병 ${t.art}`;
 var lvName = (x) => LEVELS[x]?.name ?? "";
@@ -16041,6 +16082,21 @@ var Preview = class {
 var chips = (name, xs, cur) => `<div class="chips">${xs.map(([v, n]) => `<button type="button" data-set="${name}" data-v="${v}" ${press(v === cur)}>${n}</button>`).join("")}</div>`;
 var shapes = (xs, c) => chips("shape", xs.map((x) => [x, SHAPES[x].name]), c.shape);
 var fs = (legend, body, cls = "") => `<fieldset class="${cls}"><legend>${legend}</legend>${body}</fieldset>`;
+/** 지금 이 화면에서 고칠 수 있는 나라 */
+function whoCan(c, n) {
+	const ses = cx.ses?.multi ? cx.ses : null, all = Array.from({ length: n }, (_, i) => i);
+	return ses ? {
+		can: all.filter((i) => mayNation(c, ses.people, ses.me, i)),
+		host: ses.boss,
+		share: c.share
+	} : {
+		can: all,
+		host: true,
+		share: false
+	};
+}
+/** 각자 짤 때는 방장도 남이 짠 것을 요약으로 본다. */
+var others = (c, quick) => c.share ? rulesNote(c, quick) : "";
 function warForm(c, k, S, locked) {
 	const m = modeWith(c.mode, c.world), custom = m.id === "custom", t = m.team;
 	const mates = m.nations.filter((_, i) => i !== k.side && t[i] === t[k.side]).map((n) => n.short);
@@ -16052,16 +16108,16 @@ function warForm(c, k, S, locked) {
     ${fs("나라", `<div class="chips fit">${m.nations.map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${m.nations.length > 4 ? n.short : n.name}</button>`).join("")}</div>${mates.length ? `<p class="note">${m.nations[k.side].short}의 동맹은 ${mates.join(", ")}입니다.</p>` : ""}`, "nat")}
     ${fs("자리", ROLES.map((r) => `<button type="button" data-set="role" data-v="${r.r}" ${press(r.r === k.role)}><b>${r.n}</b><span>${r.d}</span></button>`).join(""), "roles")}
     <label>부대<select data-set="idx"${units.length < 2 ? " disabled" : ""}>${units.map((u, i) => `<option value="${i}"${i === k.idx ? " selected" : ""}>${u}</option>`).join("")}</select></label>
-    ${!locked && c.custom ? rulesForm(c) : ""}`;
+    ${locked ? "" : others(c, false)}${c.custom ? rulesForm(c, whoCan(c, m.nations.length)) : ""}`;
 }
 function quickForm(c, k, locked) {
 	const atk = c.attacker === k.side;
-	if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}</b><p>${levels(c)}</p><p>${KINDS[c.tac].desc}</p></div>${rulesNote(c, true)}`;
+	if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}</b><p>${levels(c)}</p><p>${KINDS[c.tac].desc}</p></div>${rulesNote(c, true)}${c.custom ? quickRulesForm(c, whoCan(c, 2)) : ""}`;
 	return `${fs("전투 종류", `${chips("tac", Object.entries(KINDS).map(([v, x]) => [v, x.name]), c.tac)}<p class="desc">${KINDS[c.tac].desc}</p>`)}
     ${fs("지형", chips("terrain", Object.entries(TERRAIN_NAME).filter(([t]) => c.tac !== "ambush" || t !== "city"), c.terrain))}
     ${level(c)}
     ${c.tac === "control" ? "" : fs("역할", `<div class="chips fit"><button type="button" data-set="atk" data-v="1" ${press(atk)}>공격</button><button type="button" data-set="atk" data-v="0" ${press(!atk)}>방어</button></div>`)}
-    ${c.custom ? quickRulesForm(c) : ""}`;
+    ${others(c, true)}${c.custom ? quickRulesForm(c, whoCan(c, 2)) : ""}`;
 }
 function setupScreen(h) {
 	cx.view?.destroy();
@@ -16094,7 +16150,7 @@ function setupScreen(h) {
 		}
 		pv.sync(c);
 		const quick = lobby || tab === "custom" ? c.kind === "quick" : tab === "quick";
-		const head = lobby && !guest || tab === "custom" && !lobby ? `${tab === "custom" && !lobby ? "<p class=\"desc\">나라, 지휘관, 소대, 분대까지 원하는 대로 바꿔 봅니다.</p>" : ""}${fs("무엇을 할까요", chips("kind", [["war", "전쟁"], ["quick", "바로 전투"]], c.kind))}${lobby ? fs("규칙", `${chips("custom", [["0", "기본"], ["1", "커스텀"]], c.custom ? "1" : "0")}<p class="note">${c.custom ? "아래에서 세부 설정과 직접 구성을 쓸 수 있습니다." : "커스텀을 고르면 나라, 지휘관, 분대까지 바꿀 수 있습니다."}</p>`) : ""}` : "";
+		const head = lobby && !guest || tab === "custom" && !lobby ? `${tab === "custom" && !lobby ? "<p class=\"desc\">나라, 지휘관, 소대, 분대까지 원하는 대로 바꿔 봅니다.</p>" : ""}${fs("무엇을 할까요", chips("kind", [["war", "전쟁"], ["quick", "바로 전투"]], c.kind))}${lobby ? fs("규칙", `${chips("custom", [["0", "기본"], ["1", "커스텀"]], c.custom ? "1" : "0")}<p class="note">${c.custom ? "아래에서 세부 설정과 직접 구성을 쓸 수 있습니다." : "커스텀을 고르면 나라, 지휘관, 분대까지 바꿀 수 있습니다."}</p>`) : ""}${lobby && c.custom ? fs("세부 설정은 누가 짤까요", `${chips("share", [["0", "방장만"], ["1", "각자 자기 나라"]], c.share ? "1" : "0")}<p class="note">${c.share ? "사람이 있는 나라는 그 나라 사람이 짭니다. 빈 나라와 공통 규칙은 방장이 정합니다." : "손님은 바뀐 것의 요약만 봅니다."}</p>`) : ""}` : "";
 		const side = (lobby || tab === "custom") && quick ? fs("편", `<div class="chips fit">${["벨로아", "카르덴"].map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n}</button>`).join("")}</div>`, "nat") : "";
 		if (!typing() || !document.activeElement?.closest(".opt")) put(".opt", !lobby && tab === "net" ? "" : !lobby && tab === "drill" ? drills() : head + side + (quick ? quickForm(c, k, guest) : warForm(c, k, pv.S, guest)));
 		const err = app.querySelector(".err");
@@ -16860,7 +16916,7 @@ function set(k, v) {
 		form.pick.idx = Math.min(form.pick.idx, divCount(c.mode, c.rules, form.pick.side, c.world) - 1);
 	};
 	const recall = () => {
-		if (cfg.custom) put(remember(cfg));
+		if (cfg.custom && !cfg.share) put(remember(cfg));
 	};
 	const seat = (p) => {
 		if (ses) ses.pick(p);
@@ -16937,20 +16993,24 @@ function set(k, v) {
 			storage.set(k === "level" ? LEVEL : ALLY, v);
 			break;
 		}
-		case "rule": {
-			const r = cfg.custom ? editRules(cfg, v) : null;
-			if (r) {
-				put(r);
-				storage.set(RULES + cfg.mode, JSON.stringify(r.rules));
-			}
+		case "share":
+			put({ share: v === "1" });
 			break;
-		}
+		case "rule":
 		case "qrule":
-			if (cfg.custom) {
-				const r = editQuick(cfg, v);
-				put(r);
-				storage.set(QUICK + cfg.tac, JSON.stringify(r.qrules));
+			if (!cfg.custom) break;
+			if (onlyView(v)) {
+				editRules(cfg, v);
+				break;
 			}
+			if (ses) ses.rule(k, v);
+			else {
+				const r = k === "rule" ? editRules(cfg, v) : editQuick(cfg, v);
+				if (r) put(r);
+			}
+			if (ses && (!ses.boss || cfg.share)) break;
+			if (k === "rule") storage.set(RULES + cfg.mode, JSON.stringify(cfg.rules));
+			else storage.set(QUICK + cfg.tac, JSON.stringify(cfg.qrules));
 			break;
 		case "atk":
 			if (!ses || ses.boss) put({ attacker: v === "1" ? pick.side : 1 - pick.side });

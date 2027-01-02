@@ -3,7 +3,7 @@ import { modeOf } from '../sim/modes';
 import { PLATOONS, SQUAD_MAX, cleanSeat, stdPlatoon } from '../sim/platoon';
 import { PCT_RANGE, PRESETS, UNIT_MAX, armyCount, baseRules, cleanRules, fill, isArmor, type Preset } from '../sim/rules';
 import type { PlatoonRules, Rules, SeatRules, Unit } from '../sim/types';
-import type { Cfg } from './session';
+import type { Cfg, Person } from './session';
 import { refit } from './worldEdit';
 
 /** 세부 설정에서 보고 있는 나라, 묶음, 지휘관, 사단 */
@@ -18,6 +18,24 @@ export const quickOf = (c: Cfg): QuickRules => c.qrules ?? baseQuick(c.tac, c.at
 export const tidyRules = (x: unknown, c: Cfg): Rules | null => { const r = cleanRules(x, c.mode, c.world); return same(r, baseRules(c.mode, c.world)) ? null : r; };
 export const tidyQuick = (x: unknown, c: Cfg): QuickRules | null => { const r = cleanQuick(x, c.tac, c.attacker); return same(r, baseQuick(c.tac, c.attacker)) ? null : r; };
 export const newSeat = (): SeatRules => ({ lv: -1, aggr: -1, loyal: -1, skill: -1 });
+
+/** 화면만 바꾸는 단추. 남에게 보내지 않는다. */
+export const onlyView = (v: string) => /^(tab|sec|seat|plat)=/.test(v);
+/** 이 사람이 i번 나라를 고칠 수 있는지. 각자 짜기에서는 그 나라에 앉은 사람이 고치고, 빈 나라는 방장이 맡는다. */
+export function mayNation(c: Cfg, people: Person[], id: string, i: number): boolean {
+  const me = people.find((p) => p.id === id);
+  if (!me || !c.custom) return false;
+  if (!c.share) return me.host;
+  return people.some((p) => p.pick.side === i) ? me.pick.side === i : me.host;
+}
+/** 이 사람이 이 단추를 눌러도 되는지 */
+export function mayEdit(c: Cfg, people: Person[], id: string, v: string): boolean {
+  const m = /^(\d)\.(\w+)/.exec(v), host = !!people.find((p) => p.id === id)?.host;
+  if (onlyView(v) || /:(?!-?\d+$)/.test(v)) return false; // 늘리고 줄이는 단추에는 숫자만 온다
+  // 남의 나라까지 바뀌는 단추는 방장이 혼자 짤 때만 쓴다.
+  if (m ? m[2] === 'same' : v === 'off') return c.custom && host && !c.share;
+  return m ? mayNation(c, people, id, Number(m[1])) : c.custom && host;
+}
 
 /** 소대 하나를 고친다. path는 lv, preset, add, del.0, q.0.lv, q.0.job, q.0.men.2 가운데 하나 */
 function editPlatoon(old: PlatoonRules | undefined, path: string[], rel: boolean, arg: string): PlatoonRules {
@@ -43,7 +61,8 @@ export function editRules(c: Cfg, v: string): { rules: Rules | null } | null {
   else {
     const n = R.nations[Number(i)], t = n?.army[Number(u)];
     if (!n) return null;
-    if (k === 'same') R.nations = R.nations.map(() => structuredClone(n));
+    if (k === 'base') R.nations[Number(i)] = baseRules(c.mode, c.world).nations[Number(i)];
+    else if (k === 'same') R.nations = R.nations.map(() => structuredClone(n));
     else if (k === 'preset') n.army = preset(n.army, PRESETS.find((p) => p.id === arg) ?? PRESETS[0]);
     else if (k === 'add') { if (n.army.length < UNIT_MAX) n.army.push({ inf: 4, arm: 2, art: 2, n: 1 }); }
     else if (k === 'del') { if (n.army.length > 1) n.army.splice(Number(u), 1); }
@@ -68,6 +87,7 @@ export function editQuick(c: Cfg, v: string): { qrules: QuickRules | null } {
   if (path === 'time' || path === 'trench') R[path] += by;
   else if (path === 'night') R.night = by === 1;
   else if (s && k === 'p') s.plat = editPlatoon(s.plat, rest, rel, arg);
+  else if (s && k === 'base') R.sides[Number(i)] = baseQuick(c.tac, c.attacker).sides[Number(i)];
   else if (s && k === 'same') R.sides = [structuredClone(s), structuredClone(s)];
   else if (s && k === 'bot') s.bot = by as SeatRules['lv'];
   else if (s && k === 'skill') s.skill = by;
@@ -76,7 +96,7 @@ export function editQuick(c: Cfg, v: string): { qrules: QuickRules | null } {
 }
 /** 설정을 바꾼 뒤 서로 맞지 않는 값을 바로잡는다. 세부 설정은 커스텀에서만 쓴다. */
 export function settle(c: Cfg, change: Partial<Cfg>) {
-  if (!c.custom) { c.rules = c.qrules = null; if (c.mode === 'custom') { c.mode = 'classic'; change = { ...change, mode: 'classic' }; } }
+  if (!c.custom) { c.share = false; c.rules = c.qrules = null; if (c.mode === 'custom') { c.mode = 'classic'; change = { ...change, mode: 'classic' }; } }
   const m = modeOf(c.mode);
   if (!m.shapes.includes(c.shape)) { c.shape = m.shapes[0]; change = { ...change, shape: c.shape }; }
   if (c.mode !== 'custom') c.world = null;

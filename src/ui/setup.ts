@@ -6,7 +6,8 @@ import type { Rules, ShapeId, State } from '../sim/types';
 import { KINDS } from '../tac/types';
 import { Atlas, worldNote } from './atlas';
 import { MapView } from './mapView';
-import { quickRulesForm, rulesForm, rulesNote } from './rules';
+import { quickRulesForm, rulesForm, rulesNote, type Who } from './rules';
+import { mayNation } from './rulesEdit';
 import type { Cfg, Pick, Role } from './session';
 import { app, cx, fresh, press, put, typing, type Screen } from './shell';
 
@@ -52,6 +53,14 @@ const chips = (name: string, xs: [string, string][], cur: string) => `<div class
 const shapes = (xs: ShapeId[], c: Cfg) => chips('shape', xs.map((x) => [x, SHAPES[x].name]), c.shape);
 const fs = (legend: string, body: string, cls = '') => `<fieldset class="${cls}"><legend>${legend}</legend>${body}</fieldset>`;
 
+/** 지금 이 화면에서 고칠 수 있는 나라 */
+function whoCan(c: Cfg, n: number): Who {
+  const ses = cx.ses?.multi ? cx.ses : null, all = Array.from({ length: n }, (_, i) => i);
+  return ses ? { can: all.filter((i) => mayNation(c, ses.people, ses.me, i)), host: ses.boss, share: c.share } : { can: all, host: true, share: false };
+}
+/** 각자 짤 때는 방장도 남이 짠 것을 요약으로 본다. */
+const others = (c: Cfg, quick: boolean) => (c.share ? rulesNote(c, quick) : '');
+
 function warForm(c: Cfg, k: Pick, S: State, locked: boolean): string {
   const m = modeWith(c.mode, c.world), custom = m.id === 'custom', t = m.team;
   const mates = m.nations.filter((_, i) => i !== k.side && t[i] === t[k.side]).map((n) => n.short);
@@ -65,16 +74,16 @@ function warForm(c: Cfg, k: Pick, S: State, locked: boolean): string {
     ${fs('나라', `<div class="chips fit">${m.nations.map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${m.nations.length > 4 ? n.short : n.name}</button>`).join('')}</div>${mates.length ? `<p class="note">${m.nations[k.side].short}의 동맹은 ${mates.join(', ')}입니다.</p>` : ''}`, 'nat')}
     ${fs('자리', ROLES.map((r) => `<button type="button" data-set="role" data-v="${r.r}" ${press(r.r === k.role)}><b>${r.n}</b><span>${r.d}</span></button>`).join(''), 'roles')}
     <label>부대<select data-set="idx"${units.length < 2 ? ' disabled' : ''}>${units.map((u, i) => `<option value="${i}"${i === k.idx ? ' selected' : ''}>${u}</option>`).join('')}</select></label>
-    ${!locked && c.custom ? rulesForm(c) : ''}`;
+    ${locked ? '' : others(c, false)}${c.custom ? rulesForm(c, whoCan(c, m.nations.length)) : ''}`;
 }
 function quickForm(c: Cfg, k: Pick, locked: boolean): string {
   const atk = c.attacker === k.side;
-  if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}</b><p>${levels(c)}</p><p>${KINDS[c.tac].desc}</p></div>${rulesNote(c, true)}`;
+  if (locked) return `<div class="ops"><b>${KINDS[c.tac].name}, ${TERRAIN_NAME[c.terrain]}</b><p>${levels(c)}</p><p>${KINDS[c.tac].desc}</p></div>${rulesNote(c, true)}${c.custom ? quickRulesForm(c, whoCan(c, 2)) : ''}`;
   return `${fs('전투 종류', `${chips('tac', Object.entries(KINDS).map(([v, x]) => [v, x.name]), c.tac)}<p class="desc">${KINDS[c.tac].desc}</p>`)}
     ${fs('지형', chips('terrain', Object.entries(TERRAIN_NAME).filter(([t]) => c.tac !== 'ambush' || t !== 'city'), c.terrain))}
     ${level(c)}
     ${c.tac === 'control' ? '' : fs('역할', `<div class="chips fit"><button type="button" data-set="atk" data-v="1" ${press(atk)}>공격</button><button type="button" data-set="atk" data-v="0" ${press(!atk)}>방어</button></div>`)}
-    ${c.custom ? quickRulesForm(c) : ''}`;
+    ${others(c, true)}${c.custom ? quickRulesForm(c, whoCan(c, 2)) : ''}`;
 }
 
 export interface SetupHost {
@@ -101,7 +110,7 @@ export function setupScreen(h: SetupHost): Screen {
     if (atlas) { atlas.refresh(); if (atlas) return; }
     pv.sync(c);
     const quick = lobby || tab === 'custom' ? c.kind === 'quick' : tab === 'quick';
-    const head = (lobby && !guest) || tab === 'custom' && !lobby ? `${tab === 'custom' && !lobby ? '<p class="desc">나라, 지휘관, 소대, 분대까지 원하는 대로 바꿔 봅니다.</p>' : ''}${fs('무엇을 할까요', chips('kind', [['war', '전쟁'], ['quick', '바로 전투']], c.kind))}${lobby ? fs('규칙', `${chips('custom', [['0', '기본'], ['1', '커스텀']], c.custom ? '1' : '0')}<p class="note">${c.custom ? '아래에서 세부 설정과 직접 구성을 쓸 수 있습니다.' : '커스텀을 고르면 나라, 지휘관, 분대까지 바꿀 수 있습니다.'}</p>`) : ''}` : '';
+    const head = (lobby && !guest) || tab === 'custom' && !lobby ? `${tab === 'custom' && !lobby ? '<p class="desc">나라, 지휘관, 소대, 분대까지 원하는 대로 바꿔 봅니다.</p>' : ''}${fs('무엇을 할까요', chips('kind', [['war', '전쟁'], ['quick', '바로 전투']], c.kind))}${lobby ? fs('규칙', `${chips('custom', [['0', '기본'], ['1', '커스텀']], c.custom ? '1' : '0')}<p class="note">${c.custom ? '아래에서 세부 설정과 직접 구성을 쓸 수 있습니다.' : '커스텀을 고르면 나라, 지휘관, 분대까지 바꿀 수 있습니다.'}</p>`) : ''}${lobby && c.custom ? fs('세부 설정은 누가 짤까요', `${chips('share', [['0', '방장만'], ['1', '각자 자기 나라']], c.share ? '1' : '0')}<p class="note">${c.share ? '사람이 있는 나라는 그 나라 사람이 짭니다. 빈 나라와 공통 규칙은 방장이 정합니다.' : '손님은 바뀐 것의 요약만 봅니다.'}</p>`) : ''}` : '';
     const side = (lobby || tab === 'custom') && quick ? fs('편', `<div class="chips fit">${['벨로아', '카르덴'].map((n, i) => `<button type="button" class="n${i}" data-set="side" data-v="${i}" ${press(i === k.side)}>${n}</button>`).join('')}</div>`, 'nat') : '';
     if (!typing() || !document.activeElement?.closest('.opt')) put('.opt', !lobby && tab === 'net' ? '' : !lobby && tab === 'drill' ? drills() : head + side + (quick ? quickForm(c, k, guest) : warForm(c, k, pv.S, guest)));
     const err = app.querySelector<HTMLElement>('.err')!;

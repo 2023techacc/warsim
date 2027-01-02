@@ -8,7 +8,7 @@ import { openBattle } from '../tac/game';
 import type { TacKind, TSide } from '../tac/types';
 import { Session, newCfg, type Cfg, type Pick, type Role, type Ui } from './session';
 import { cleanLevel, divCount } from '../sim/rules';
-import { editQuick, editRules, settle, tidyQuick, tidyRules } from './rulesEdit';
+import { editQuick, editRules, onlyView, settle, tidyQuick, tidyRules } from './rulesEdit';
 import { editWorld } from './worldEdit';
 import { setupScreen, type Tab } from './setup';
 import { app, cx, storage, type Screen } from './shell';
@@ -66,7 +66,7 @@ function set(k: string, v: string): string | void {
     if (form.pick.side >= (quick ? 2 : modeWith(c.mode, c.world).nations.length)) form.pick.side = 0;
     form.pick.idx = Math.min(form.pick.idx, divCount(c.mode, c.rules, form.pick.side, c.world) - 1);
   };
-  const recall = () => { if (cfg.custom) put(remember(cfg)); };
+  const recall = () => { if (cfg.custom && !cfg.share) put(remember(cfg)); };
   const seat = (p: Pick) => { if (ses) ses.pick(p); else form.pick = p; };
   switch (k) {
     case 'name': form.name = v; storage.set(NAME, v.trim()); return;
@@ -91,12 +91,16 @@ function set(k: string, v: string): string | void {
     case 'tac': put({ tac: v as TacKind, ...(v === 'ambush' && cfg.terrain === 'city' ? { terrain: 'forest' as Terrain } : {}) }); recall(); break;
     case 'terrain': put({ terrain: v as Terrain }); break;
     case 'level': case 'ally': { const n = Number(v) as BotLevel; put(k === 'level' ? { level: n } : { ally: n }); if (!ses) form.cfg[k] = form.own[k] = n; storage.set(k === 'level' ? LEVEL : ALLY, v); break; }
-    case 'rule': {
-      const r = cfg.custom ? editRules(cfg, v) : null;
-      if (r) { put(r); storage.set(RULES + cfg.mode, JSON.stringify(r.rules)); }
+    case 'share': put({ share: v === '1' }); break;
+    case 'rule': case 'qrule': {
+      if (!cfg.custom) break;
+      if (onlyView(v)) { editRules(cfg, v); break; }
+      if (ses) ses.rule(k, v); else { const r = k === 'rule' ? editRules(cfg, v) : editQuick(cfg, v); if (r) put(r); }
+      // 남이 짠 것까지 내 설정으로 남기지는 않는다.
+      if (ses && (!ses.boss || cfg.share)) break;
+      if (k === 'rule') storage.set(RULES + cfg.mode, JSON.stringify(cfg.rules)); else storage.set(QUICK + cfg.tac, JSON.stringify(cfg.qrules));
       break;
     }
-    case 'qrule': if (cfg.custom) { const r = editQuick(cfg, v); put(r); storage.set(QUICK + cfg.tac, JSON.stringify(r.qrules)); } break;
     case 'atk': if (!ses || ses.boss) put({ attacker: (v === '1' ? pick.side : 1 - pick.side) as TSide }); else ses.pick({ ...pick, side: v === '1' ? cfg.attacker : 1 - cfg.attacker }); break;
     case 'side': seat({ ...pick, side: Number(v), idx: 0 }); break;
     case 'role': seat({ ...pick, role: v as Role, idx: 0 }); break;

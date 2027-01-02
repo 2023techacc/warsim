@@ -5,7 +5,7 @@ import { incoming } from '../sim/raids';
 import { modeWith } from '../sim/modes';
 import { cleanLevel, cleanRules, divCount } from '../sim/rules';
 import { blankWorld } from '../sim/world';
-import { settle } from './rulesEdit';
+import { editQuick, editRules, mayEdit, settle } from './rulesEdit';
 import type { BotLevel, Cmd, Level, ModeId, Player, Rules, ShapeId, State, Terrain, World, WorldMap } from '../sim/types';
 import { Drill } from '../tac/drill';
 import { Battle } from '../tac/sim';
@@ -16,7 +16,7 @@ import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 
 export type Role = 'soldier' | Level;
 export interface Pick { side: number; role: Role; idx: number }
-export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; /** 상대 봇과 우리 편 봇의 난이도 */ level: BotLevel; ally: BotLevel; /** 세부 설정과 직접 구성을 쓰는지 */ custom: boolean; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
+export interface Cfg { kind: 'war' | 'quick'; mode: ModeId; shape: ShapeId; seed: number; tac: TacKind; terrain: Terrain; attacker: TSide; /** 상대 봇과 우리 편 봇의 난이도 */ level: BotLevel; ally: BotLevel; /** 세부 설정과 직접 구성을 쓰는지 */ custom: boolean; /** 방에서 각자 자기 나라의 세부 설정을 짜는지. 아니면 방장만 */ share: boolean; /** 세부 설정. null이면 기본값 */ rules: Rules | null; qrules: QuickRules | null; /** 직접 구성 모드의 나라들 */ world: World | null }
 export interface Person { id: string; name: string; pick: Pick; host: boolean }
 export type Act = Cmd
   | { t: 'seat'; side: number; role: Role; idx: number } | { t: 'promote' } | { t: 'stay' } | { t: 'transfer'; div: number }
@@ -31,7 +31,7 @@ export interface Ui {
 const RATE = [0, 0.8, 2.5, 7];
 const text = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 const ok = (msg = ''): Result => ({ ok: true, msg }), no = (msg: string): Result => ({ ok: false, msg });
-export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: false, rules: null, qrules: null, world: null });
+export const newCfg = (): Cfg => ({ kind: 'war', mode: 'classic', shape: 'continent', seed: (Math.random() * 1e9) | 0, tac: 'assault', terrain: 'plain', attacker: 0, level: 1, ally: 1, custom: false, share: false, rules: null, qrules: null, world: null });
 /** 남이 보낸 선택을 실제로 있는 값으로 다듬는다. */
 function cleanPick(x: unknown, cfg: Cfg): Pick {
   const o = (x ?? {}) as Partial<Pick>, N = cfg.kind === 'quick' ? 2 : modeWith(cfg.mode, cfg.world).nations.length;
@@ -51,7 +51,7 @@ export class Session {
   chat: { from: string; text: string }[] = [];
   private links = new Map<string, Link>(); private up: Link | null = null; private room: Room | null = null;
   private acc = 0; private sent = 0; private logSent = 0; private asked = new Map<string, number>(); private snapT = 0; private warT = 0; private pingT = 0;
-  private gone = new Map<string, { p: Player; role: Role; idx: number }>(); private mirror: Mirror | null = null; private watch = new Set<string>(); private opened = false;
+  private gone = new Map<string, { p: Player; role: Role; idx: number }>(); private mirror: Mirror | null = null; private watch = new Set<string>(); private opened = false; /** 손님이 대기실 화면을 이미 띄웠는지. 소식마다 새로 만들면 보던 자리를 잃는다. */ private met = false;
   /** 훈련 중이면 진행을 맡는 쪽 */ drill: Drill | null = null; lesson: WarLesson | null = null;
   /** 여럿이 할 때 시작 전에 병과를 고를 시간 */ wait = 0;
   private inp: Input = { ...IDLE }; private inT = 0;
@@ -148,6 +148,7 @@ export class Session {
       const q = this.people.find((p) => p.id === id);
       if (!q) return;
       if (m.k === 'pick') { q.pick = this.freePick(id, cleanPick(m.pick, this.cfg)) ?? q.pick; this.castRoom(); this.ui.dirty(); }
+      if (m.k === 'rule' && typeof m.v === 'string' && m.v.length < 40) this.edit(id, m.set === 'qrule' ? 'qrule' : 'rule', m.v);
       if (m.k === 'act' && m.a && typeof m.a === 'object') { const r = this.remote(id, m.a as Act); if (r.msg) l.send({ k: 'toast', m: r.msg }); this.poke(); }
       if (m.k === 'in') { const i = cleanInput(m.i); if (i) this.feed(id, i); }
     };
@@ -179,6 +180,13 @@ export class Session {
     const q = this.people.find((p) => p.id === this.me), f = this.freePick(this.me, cleanPick(k, this.cfg));
     if (q && f) q.pick = f; else this.ui.toast('이미 다른 사람이 고른 자리입니다.');
     this.castRoom(); this.ui.dirty();
+  }
+  /** 세부 설정 단추 하나. 손님 것은 방장이 권한을 보고 처리한다. */
+  rule(set: 'rule' | 'qrule', v: string) { if (this.up) this.up.send({ k: 'rule', set, v }); else this.edit(this.me, set, v); }
+  private edit(id: string, set: 'rule' | 'qrule', v: string) {
+    if (this.started || !mayEdit(this.cfg, this.people, id, v)) return;
+    const r = set === 'rule' ? editRules(this.cfg, v) : editQuick(this.cfg, v);
+    if (r) this.setCfg(r);
   }
   setCfg(c: Partial<Cfg>) {
     Object.assign(this.cfg, c);
@@ -213,7 +221,8 @@ export class Session {
         if (c.rules) c.rules = cleanRules(c.rules, c.mode, c.world);
         if (c.qrules) c.qrules = cleanQuick(c.qrules, c.tac, c.attacker);
         this.cfg = m.cfg as Cfg; this.people = m.people as Person[]; this.started = m.started === true; this.live = m.live as Live | null;
-        if (!this.started && (was || this.b)) { this.S = null; this.M = null; if (!this.b) this.ui.lobby(); } else if (!was && !this.S && !this.b) this.ui.lobby(); else this.ui.dirty();
+        if (!this.started && (was || this.b)) { this.S = null; this.M = null; if (!this.b) this.ui.lobby(); } else if (!this.met) this.ui.lobby(); else this.ui.dirty();
+        this.met = true;
         break;
       }
       case 'war': {
