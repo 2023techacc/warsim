@@ -1,6 +1,7 @@
 import { apply, battleOf, leaveSeat, log, newPlayer, newState, playerLevel, playerOf, step, takeSeat, type Result } from '../sim/engine';
 import { applyResult, battleRank, battleSetup, cleanQuick, joinable, opSetup, quickSetup, raidSetup, raidTargets, tacSideOf, withQuick, type Op, type QuickRules, type Report } from '../sim/bridge';
 import { buildBattle, buildWar, missionOf, type Camp, type Mission } from '../sim/campaign';
+import { planAhead, willThink, type Plans } from '../sim/foresee';
 import { makeMap } from '../sim/map';
 import { incoming } from '../sim/raids';
 import { modeWith } from '../sim/modes';
@@ -12,6 +13,7 @@ import { Drill } from '../tac/drill';
 import { Battle } from '../tac/sim';
 import { Mirror, cleanInput, takeSnap, type Snap } from '../tac/snap';
 import { GUNS, IDLE, type Cls, type Field, type Input, type SquadOrder, type TacKind, type TacResult, type TacSetup, type TSide } from '../tac/types';
+import { askWorker } from './thinker';
 import { WarLesson } from './lesson';
 import { enterRoom, openRoom, type Link, type Room } from '../net/link';
 
@@ -419,15 +421,42 @@ export class Session {
       if (this.multi && !this.b.humans.some((h) => h.pid === this.me && !h.quit)) this.b.events.length = 0;
     } else if (this.S && this.S.winner === null) {
       const r = this.hunt ? 30 : RATE[this.speed];
-      if (r) { this.acc += dt * r; while (this.acc >= 1 && !this.b) { this.acc -= 1; this.tick(); if (!this.speed && !this.hunt) { this.acc = 0; break; } } }
+      if (r) {
+        this.acc += dt * r;
+        // 뒤로 미뤄진 탭은 1초에 한 번만 불리므로 한 번에 많이 한다.
+        const ms = dt > 0.5 ? 500 : this.acc >= 1 ? 9 : 5, t0 = performance.now();
+        if (this.acc < 1) this.think(ms);
+        while (this.acc >= 1 && !this.b) {
+          if (!this.think(ms - (performance.now() - t0))) { this.acc = Math.min(this.acc, dt > 0.5 ? this.acc : 1); break; }
+          this.acc -= 1; this.tick(); if (!this.speed && !this.hunt) { this.acc = 0; break; }
+        }
+      }
     }
     this.warT -= dt;
     if (this.role === 'host' && this.S && this.links.size && this.warT <= 0 && (this.sent !== this.S.hour || this.warT < -1)) this.castWar();
   }
+  /** 미리 하고 있는 최강 봇의 생각. from은 생각을 시작한 때의 형편 */
+  private plan: { from: string; /** 워커가 맡았으면 null */ g: Generator<void, Plans> | null; done: Plans | null } | null = null;
+  /** 다음 한 시간을 돌릴 준비가 됐는지. 오래 걸리는 생각은 워커에 맡기고, 안 되면 ms만큼씩 여러 프레임에 나눠 한다. */
+  private think(ms: number): boolean {
+    const S = this.S!;
+    if (!willThink(S)) { this.plan = null; return true; }
+    const now = () => JSON.stringify({ ...S, log: [] }), end = performance.now() + ms;
+    if (!this.plan) {
+      const p = this.plan = { from: now(), g: null as Generator<void, Plans> | null, done: null as Plans | null };
+      const self = () => { p.g = planAhead(S, this.M!); };
+      if (!askWorker(p.from, (r) => { if (r) p.done = r; else self(); })) self();
+    }
+    while (this.plan.g && !this.plan.done && performance.now() < end) { const r = this.plan.g.next(); if (r.done) this.plan.done = r.value; }
+    if (!this.plan.done) return false;
+    // 생각하는 사이 사람이 명령을 내렸으면 처음부터 다시 생각한다.
+    if (this.plan.from !== now()) { this.plan = null; return false; }
+    return true;
+  }
   private tick() {
     const S = this.S!, before = S.players.map((p) => [p, p.offer, p.seat] as const);
     const old = new Set(S.raids);
-    step(S, this.M!);
+    step(S, this.M!, this.plan?.done ?? undefined); this.plan = null;
     if (S.winner !== null) { this.speed = 0; this.hunt = false; }
     for (const [p, offer, seat] of before) if (!this.multi && ((p.offer && !offer) || p.seat !== seat)) { this.speed = 0; this.hunt = false; }
     for (const p of S.players) {

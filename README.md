@@ -147,7 +147,7 @@ npm run build   # 저장소 맨 위의 index.html 하나로 빌드
 | `src/sim/rules.ts` | 편제와 생산력 같은 세부 설정 |
 | `src/sim/campaign.ts`, `src/ui/campaign.ts` | 캠페인: 임무, 목표, 채점, 강화와 그 화면 |
 | `src/sim/platoon.ts` | 소대와 분대 구성, 난이도를 물려받는 순서 |
-| `src/sim/foresee.ts` | 최강 사단장의 앞일 그려 보기 |
+| `src/sim/foresee.ts` | 최강 사단장의 앞일 그려 보기. 화면이 멈추지 않게 `src/sim/thinker.worker.ts`가 다른 코어에서 미리 함 |
 | `src/sim/world.ts`, `src/ui/atlas.ts` | 직접 구성: 도시 나누기, 수도, 동맹과 그 화면 |
 | `src/sim/bots.ts` | 총사령관, 군단장, 사단장 봇 |
 | `src/sim/ops.ts` | 어려움 봇의 작전 |

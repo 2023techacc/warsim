@@ -1,4 +1,5 @@
-import { runBots } from './bots';
+import { runBots, thinkers } from './bots';
+import { foresee, type Plans } from './foresee';
 import { seatLevel, seatNo } from './platoon';
 import { runRaids } from './raids';
 import { pick, rand, range } from './rng';
@@ -68,19 +69,19 @@ const moveHours = (S: State, p: Province, d: Div) =>
 const ROUGH = { plain: 1, forest: 1.4, hill: 1.5, city: 1.1 };
 /** 출발지를 뺀 경로. 적이 지키는 지역은 비싸게 쳐서 되도록 돌아간다. */
 export function findPath(S: State, M: WorldMap, side: Side, from: number, to: number): number[] {
-  const dist = M.provs.map(() => Infinity), prev = M.provs.map(() => -1), foes = M.provs.map(() => 0);
+  const N = M.provs.length, dist = new Float64Array(N).fill(Infinity), prev = new Int16Array(N).fill(-1), foes = new Uint8Array(N), wait = new Uint8Array(N);
   for (const d of S.divs) if (d.alive && hostile(S, d.side, side)) foes[d.loc]++;
   dist[from] = 0;
   const open = [from];
   while (open.length) {
     let k = 0;
     for (let i = 1; i < open.length; i++) if (dist[open[i]] < dist[open[k]]) k = i;
-    const u = open.splice(k, 1)[0];
+    const u = open[k]; open.splice(k, 1); wait[u] = 0;
     if (u === to) break;
     for (const v of M.provs[u].adj) {
       const p = M.provs[v];
       const c = ROUGH[p.terrain] + (ours(S, v, side) ? 0 : 0.6) + (p.sea.includes(u) ? 0.8 : 0) + foes[v] * 3;
-      if (dist[u] + c < dist[v]) { dist[v] = dist[u] + c; prev[v] = u; if (!open.includes(v)) open.push(v); }
+      if (dist[u] + c < dist[v]) { dist[v] = dist[u] + c; prev[v] = u; if (!wait[v]) { wait[v] = 1; open.push(v); } }
     }
   }
   const out: number[] = [];
@@ -381,11 +382,10 @@ export function strike(S: State, M: WorldMap, side: Side, prov: number): Result 
 }
 
 // ───────── 한 시간 ─────────
-export function step(S: State, M: WorldMap) {
+export function step(S: State, M: WorldMap, plans?: Plans) {
   if (S.winner !== null) return;
-  S.hour++;
-  supply(S, M);
-  runBots(S, M);
+  dawn(S, M);
+  for (const side of thinkers(S)) foresee(S, M, side, plans?.get(side));
   shelling(S, M);
   fight(S, M);
   runRaids(S, M);
@@ -396,6 +396,9 @@ export function step(S: State, M: WorldMap) {
   if (S.mode === 'civil' && S.hour % 24 === 0) uprising(S, M);
   checkEnd(S, M);
 }
+
+/** 한 시간의 앞부분. 최강 사단장이 앞일을 그려 보기 바로 전까지 */
+export function dawn(S: State, M: WorldMap) { S.hour++; supply(S, M); runBots(S, M); }
 
 /** 수도(내전은 도시)와 이어져 보급이 닿는 지역 */
 export function supplyNet(S: State, M: WorldMap, team: number, owner = S.owner): Set<number> {

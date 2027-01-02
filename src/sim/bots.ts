@@ -1,5 +1,5 @@
 import { apply, atkPower, battleOf, cantShell, capitalOf, divsOf, enemiesAt, findPath, foeDefense, friendsAt, frontProvs, hostile, isFighting, lateral, ours, radio, seatId, seatOfDiv, skillOf, strike, supplyNet, turnOrder, visibleSet } from './engine';
-import { foresee, locked } from './foresee';
+import { locked } from './foresee';
 import { runOps } from './ops';
 import { seatLevel } from './platoon';
 import { capOf } from './rules';
@@ -36,8 +36,9 @@ export function runBots(S: State, M: WorldMap) {
     // 쉬움은 굼뜨게, 어려움은 매시간 판단한다.
     if (d.alive && !seat.human && !locked(S, d) && (S.hour + d.id) % [3, 2, 1, 1][seatLevel(S, seat)] === 0) { division(S, M, d, seat); guns(S, M, d, seat); }
   }
-  for (const side of turnOrder(S)) if (!S.out[side]) foresee(S, M, side);
 }
+/** 이번 시간에 앞일을 그려 볼 나라들. 훈련 지도에서는 아무도 하지 않는다. */
+export const thinkers = (S: State): Side[] => (S.lesson === 'hold' || S.lesson === 'mine' ? [] : turnOrder(S).filter((side) => !S.out[side]));
 
 const dist = (M: WorldMap, a: number, b: number) => Math.hypot(M.provs[a].x - M.provs[b].x, M.provs[a].y - M.provs[b].y);
 /** 그 자리를 맡을 부대. 이미 맡고 있던 부대를 먼저 쳐서 배치를 바꿀 때마다 자리를 맞바꾸지 않게 한다. */

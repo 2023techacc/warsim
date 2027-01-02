@@ -13,7 +13,7 @@ import type { BotLevel, Goal, ModeId, Rules, ShapeId, State, Terrain, WorldMap }
  */
 export type Bonus =
   | { k: 'deaths' | 'kills' | 'fast' | 'losses'; n: number }
-  | { k: 'day' | 'wins' | 'fell'; n: number };
+  | { k: 'day' | 'wins' | 'fell' | 'keep'; n: number };
 interface Base { id: string; /** 몇 번째 임무인지. 같은 번호가 둘이면 갈림길 */ step: number; name: string; brief: string; /** 깬 뒤의 이야기 */ after: string; aim: string; bonus: [Bonus, Bonus]; /** 깨면 다음 임무에 생기는 이점 */ perk?: string }
 export interface BattleMission extends Base { t: 'battle'; kind: TacKind; terrain: Terrain; atk: boolean; rank: number; seed: number; /** 지도 배경 */ shape: ShapeId; set(q: QuickRules, won: (id: string) => boolean): void }
 export interface WarMission extends Base { t: 'war'; mode: ModeId; shape: ShapeId; seed: number; role: 'D' | 'C' | 'S'; days: number; rules(r: Rules, won: (id: string) => boolean): void; stage(S: State, M: WorldMap): { goal: Pick<Goal, 't' | 'provs' | 'divs'>; idx: number } }
@@ -51,7 +51,7 @@ export const MISSIONS: Mission[] = [
     t: 'battle', id: 'depot', step: 3, name: '탄약고의 불꽃', kind: 'raid', terrain: 'hill', atk: true, rank: 2, seed: 13, shape: 'highland',
     brief: '적 포병이 회색 고지에서 아군을 두들기고 있습니다. 고지를 치기 전에 탄약고를 없애면 포가 조용해집니다. 밤에 소수만 움직입니다.',
     after: '탄약고가 새벽까지 탔습니다. 다음 날 아침, 회색 고지의 포는 한 발도 쏘지 못했습니다.',
-    aim: '제한 시간 안에 탄약고를 점령하십시오.', bonus: [{ k: 'deaths', n: 1 }, { k: 'fast', n: 40 }], perk: '회색 고지의 적이 포격을 못 합니다',
+    aim: '제한 시간 안에 탄약고를 점령하십시오.', bonus: [{ k: 'deaths', n: 1 }, { k: 'fast', n: 75 }], perk: '회색 고지의 적이 포격을 못 합니다',
     set(q) { q.sides[0].tickets = 13; },
   },
   {
@@ -65,8 +65,8 @@ export const MISSIONS: Mission[] = [
     t: 'battle', id: 'grey', step: 4, name: '회색 고지', kind: 'assault', terrain: 'hill', atk: true, rank: 4, seed: 15, shape: 'highland',
     brief: '당신은 이제 하사입니다. 분대가 당신의 말을 따릅니다. 회색 고지를 되찾으면 적의 첫 공세는 끝납니다. 오늘 안에 꼭대기에 깃발을 꽂으십시오.',
     after: '꼭대기에서 내려다보니 적이 물러나고 있었습니다. 대대장이 당신의 이름을 적어 갔습니다.',
-    aim: '거점 세 곳을 차례로 점령하십시오.', bonus: [{ k: 'fast', n: 30 }, { k: 'kills', n: 12 }],
-    set(q, won) { q.sides[0].tickets = 50; if (won('depot')) q.sides[1].shells = 0; if (won('bridge')) q.sides[0].tanks += 2; },
+    aim: '거점 세 곳을 차례로 점령하십시오.', bonus: [{ k: 'fast', n: 180 }, { k: 'kills', n: 12 }],
+    set(q, won) { q.time = 300; q.sides[0].tickets = 50; if (won('depot')) q.sides[1].shells = 0; if (won('bridge')) q.sides[0].tanks += 2; },
   },
   {
     t: 'war', id: 'city', step: 5, name: '물러설 수 없는 도시', mode: 'classic', shape: 'highland', seed: 21, role: 'D', days: 7,
@@ -80,15 +80,15 @@ export const MISSIONS: Mission[] = [
     t: 'battle', id: 'shore', step: 6, name: '푸른 해안', kind: 'landing', terrain: 'plain', atk: true, rank: 5, seed: 16, shape: 'isles',
     brief: '이번에는 우리가 갑니다. 적이 비워 둔 해안에 사단을 내립니다. 비워 뒀다는 정보가 맞는다면 말입니다. 당신은 첫 번째 배에 탔습니다.',
     after: '해변은 비어 있지 않았습니다. 그래도 저녁에는 아군의 배가 줄지어 들어왔습니다.',
-    aim: '해변을 건너 적 진지를 모두 점령하십시오.', bonus: [{ k: 'deaths', n: 3 }, { k: 'losses', n: 50 }],
+    aim: '해변을 건너 적 진지를 모두 점령하십시오.', bonus: [{ k: 'deaths', n: 3 }, { k: 'losses', n: 60 }],
     set(q) { q.sides[0].tickets += 14; q.sides[0].shells = 4; },
   },
   {
     t: 'battle', id: 'fort', step: 7, name: '철문 요새', kind: 'siege', terrain: 'city', atk: true, rank: 5, seed: 17, shape: 'metro',
     brief: '해안에서 내륙으로 가는 길을 철문 요새가 막고 있습니다. 정면으로 부수면 적은 한동안 일어서지 못합니다. 대가는 클 것입니다.',
     after: '철문이 무너지는 소리가 이웃 도시까지 들렸습니다. 적은 이 병력을 다시 채우지 못할 것입니다.',
-    aim: '성벽을 부수고 사령부를 점령하십시오.', bonus: [{ k: 'kills', n: 14 }, { k: 'fast', n: 20 }], perk: '다음 지도 임무의 적 사단이 하나 줄어듭니다',
-    set(q) { q.sides[0].tickets += 8; q.sides[0].tanks = 2; },
+    aim: '성벽을 부수고 사령부를 점령하십시오.', bonus: [{ k: 'kills', n: 14 }, { k: 'fast', n: 200 }], perk: '다음 지도 임무의 적 사단이 하나 줄어듭니다',
+    set(q) { q.time = 340; q.sides[0].tickets += 8; q.sides[0].tanks = 2; },
   },
   {
     t: 'battle', id: 'night', step: 7, name: '등불 작전', kind: 'raid', terrain: 'forest', atk: false, rank: 5, seed: 18, shape: 'forest',
@@ -129,7 +129,7 @@ export const MISSIONS: Mission[] = [
     t: 'war', id: 'capital', step: 10, name: '수도의 겨울', mode: 'classic', shape: 'plateau', seed: 24, role: 'S', days: 14,
     brief: '제국이 마지막 예비대까지 끌어모아 반격에 나섰습니다. 늙은 총사령관이 쓰러졌고, 내각은 당신을 불렀습니다. 첫눈이 쌓일 때까지 수도를 지키십시오.',
     after: '첫눈이 온 아침, 포성이 멎었습니다. 수도의 종이 울렸습니다. 이제 반격할 차례입니다.',
-    aim: '14일 동안 수도를 지키십시오.', bonus: [{ k: 'fell', n: 1 }, { k: 'wins', n: 1 }],
+    aim: '14일 동안 수도를 지키십시오.', bonus: [{ k: 'fell', n: 1 }, { k: 'keep', n: 1 }],
     rules(r) { r.nations[1].army[0].n += 2; r.nations[0].dig = 100; r.nations[0].def = 110; },
     stage: (S, M) => ({ goal: { t: 'hold', provs: [capitalOf(M, 0).id] }, idx: 0 }),
   },
@@ -235,7 +235,7 @@ export function buildWar(m: WarMission, c: Camp, who?: { id: string; name: strin
 export interface Score { id: string; won: boolean; stars: [boolean, boolean, boolean]; /** 이번에 새로 얻은 별 */ fresh: number }
 export const bonusText = (b: Bonus): string => ({
   deaths: b.n ? `${b.n}번 넘게 쓰러지지 않기` : '한 번도 쓰러지지 않기', kills: `적 ${b.n}명 쓰러뜨리기`, fast: `${b.n}초 안에 이기기`, losses: `아군 손실 ${b.n}명 이하`,
-  day: `${b.n}일 안에 끝내기`, wins: `직접 싸워 ${b.n}번 이기기`, fell: b.n ? `사단을 ${b.n}개 넘게 잃지 않기` : '사단을 하나도 잃지 않기',
+  keep: b.n ? `끝날 때 빼앗긴 도시 ${b.n}곳 이하` : '끝날 때 우리 도시를 모두 지키고 있기', day: `${b.n}일 안에 끝내기`, wins: `직접 싸워 ${b.n}번 이기기`, fell: b.n ? `사단을 ${b.n}개 넘게 잃지 않기` : '사단을 하나도 잃지 않기',
 })[b.k];
 export function scoreBattle(m: BattleMission, r: TacResult, took: number): [boolean, boolean, boolean] {
   const h = r.humans[0], ok = r.winner === 0 && !r.quit && !!h && !h.quit;
@@ -244,7 +244,8 @@ export function scoreBattle(m: BattleMission, r: TacResult, took: number): [bool
 }
 export function scoreWar(m: WarMission, S: State): [boolean, boolean, boolean] {
   const ok = S.winner === S.team[0], wins = S.players[0]?.wins ?? 0;
-  const f = (b: Bonus) => ok && (b.k === 'day' ? S.hour <= b.n * 24 : b.k === 'wins' ? wins >= b.n : b.k === 'fell' ? S.goal!.fell <= b.n : false);
+  const gone = makeMap(S.seed, S.shape).provs.filter((p) => p.vp && p.home === 0 && S.team[S.owner[p.id]] !== S.team[0]).length;
+  const f = (b: Bonus) => ok && (b.k === 'day' ? S.hour <= b.n * 24 : b.k === 'wins' ? wins >= b.n : b.k === 'fell' ? S.goal!.fell <= b.n : b.k === 'keep' ? gone <= b.n : false);
   return [ok, f(m.bonus[0]), f(m.bonus[1])];
 }
 /** 결과를 기록한다. 별은 한 번 얻으면 사라지지 않는다. */

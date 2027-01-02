@@ -72,6 +72,14 @@ describe('전투 임무', () => {
   });
 });
 describe('지도 임무', () => {
+  it('할 수 없는 추가 목표가 없다', () => {
+    for (const m of MISSIONS) for (const b of m.bonus) {
+      // 직접 싸울 수 있는 자리는 사단장뿐이다.
+      if (b.k === 'wins') expect(m.t === 'war' && m.role).toBe('D');
+      if (b.k === 'fast') { const t = buildBattle(m as BattleMission, newCamp()).time!; expect(b.n).toBeGreaterThanOrEqual(60); expect(b.n).toBeLessThan(t); }
+      if (b.k === 'day') expect(b.n).toBeLessThan((m as WarMission).days);
+    }
+  });
   it.each(wars.map((m) => [m.name, m] as const))('%s: 맡은 자리에서 시작해 기한 안에 끝난다', (_, m) => {
     const c = newCamp(), { S, M } = buildWar(m, c, me), p = S.players[0];
     expect(playerLevel(S, p)).toBe(m.role); expect(S.goal!.provs.length).toBeGreaterThan(0);
